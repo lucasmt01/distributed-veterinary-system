@@ -1,101 +1,61 @@
-import pika
+"""Conexão AMQP isolada por publicação; não compartilha canais entre threads."""
 import json
 import os
+import pika
+import threading
 import time
 
+
 class RabbitMQPublisher:
-    def __init__(self):
-        self.host = os.getenv('RABBITMQ_HOST', 'rabbitmq')
-        self.user = os.getenv('RABBITMQ_USER', 'admin')
-        self.password = os.getenv('RABBITMQ_PASSWORD', 'admin')
-        self.exchange = 'notificacoes_exchange'
-        self.routing_key = 'sd/notificacoes'
-        self.connection = None
-        self.channel = None
+    def publish_notification(self, email, assunto, mensagem, db=None):
+        from database import SessionLocal
+        from models import UserNotification
+        event = UserNotification(body=json.dumps(dict(email=email, assunto=assunto, mensagem=mensagem)))
+        if db is not None:
+            db.add(event)
+        else:
+            with SessionLocal.session_factory() as session:
+                session.add(event)
+                session.commit()
+        return True
 
-    def connect(self):
-        retries = 5
-        while retries > 0:
+    def start(self):
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def _work(self):
+        from database import get_db, close_db
+        from models import UserNotification
+        while True:
             try:
-                print(f"Conectando ao RabbitMQ em {self.host}...", flush=True)
-                credentials = pika.PlainCredentials(self.user, self.password)
-                self.connection = pika.BlockingConnection(
-                    pika.ConnectionParameters(
-                        host=self.host,
-                        credentials=credentials
-                    )
-                )
-                self.channel = self.connection.channel()
-                self.channel.exchange_declare(exchange=self.exchange, exchange_type='topic', durable=True)
-                print("✅ Conectado ao RabbitMQ com sucesso!", flush=True)
-                return True
-            except Exception as e:
-                print(f"⚠️  Erro ao conectar ao RabbitMQ ({self.host}): {e}. Tentando novamente em 5s...", flush=True)
-                retries -= 1
-                time.sleep(5)
-        print("❌ Não foi possível conectar ao RabbitMQ após várias tentativas.", flush=True)
-        return False
+                with get_db() as db:
+                    for event in db.query(UserNotification).filter_by(processed=0).order_by(UserNotification.id).limit(20):
+                        if not self._send(event.body):
+                            break
+                        event.processed = 1
+                        db.commit()
+            except Exception as error:
+                print(f'Notificação de usuário pendente: {type(error).__name__}', flush=True)
+            finally:
+                close_db()
+            time.sleep(3)
 
-    def publish_notification(self, email, assunto, mensagem):
-        """
-        Publica uma notificação no formato esperado pelo serviço de notificações.
-        Formato: {"email": "...", "assunto": "...", "mensagem": "..."}
-        """
-        if not self.channel or self.channel.is_closed:
-            if not self.connect():
-                print("❌ Não foi possível conectar ao RabbitMQ para publicar notificação.")
-                return False
-
-        payload = {
-            'email': email,
-            'assunto': assunto,
-            'mensagem': mensagem
-        }
-
+    def _send(self, body):
         try:
-            self.channel.basic_publish(
-                exchange=self.exchange,
-                routing_key=self.routing_key,
-                body=json.dumps(payload),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,  # persistente
-                )
-            )
-            print(f"📨 Notificação publicada: {assunto} para {email}", flush=True)
+            credentials = pika.PlainCredentials(os.getenv('RABBITMQ_USER', 'admin'), os.getenv('RABBITMQ_PASSWORD', 'admin'))
+            parameters = pika.ConnectionParameters(host=os.getenv('RABBITMQ_HOST', 'rabbitmq'), credentials=credentials,
+                                                  connection_attempts=2, retry_delay=1, socket_timeout=3,
+                                                  blocked_connection_timeout=5)
+            with pika.BlockingConnection(parameters) as connection:
+                channel = connection.channel()
+                channel.exchange_declare(exchange='notificacoes_exchange', exchange_type='topic', durable=True)
+                channel.confirm_delivery()
+                channel.basic_publish(exchange='notificacoes_exchange', routing_key='sd/notificacoes',
+                                      body=body,
+                                      properties=pika.BasicProperties(delivery_mode=2, content_type='application/json'), mandatory=True)
             return True
-        except Exception as e:
-            print(f"❌ Erro ao publicar notificação: {e}", flush=True)
+        except Exception as error:
+            print(f'Falha ao publicar notificação: {type(error).__name__}', flush=True)
             return False
 
-    def publish_event(self, event_type, data):
-        """Método legado para compatibilidade"""
-        if not self.channel or self.channel.is_closed:
-            if not self.connect():
-                print("Não foi possível conectar ao RabbitMQ para publicar o evento.")
-                return
 
-        payload = {
-            'event': event_type,
-            'timestamp': time.strftime('%Y-%m-%d %H:%M:%S'),
-            'data': data
-        }
-
-        try:
-            self.channel.basic_publish(
-                exchange=self.exchange,
-                routing_key=self.routing_key,
-                body=json.dumps(payload),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,  # persistente
-                )
-            )
-            print(f"Evento {event_type} publicado com sucesso.")
-        except Exception as e:
-            print(f"Erro ao publicar evento: {e}")
-
-    def close(self):
-        if self.connection and not self.connection.is_closed:
-            self.connection.close()
-
-# Singleton instance
 publisher = RabbitMQPublisher()

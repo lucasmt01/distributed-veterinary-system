@@ -1,5 +1,7 @@
 # 🔧 Mudanças Realizadas no Sistema
 
+> Registro histórico do sistema médico original. As alterações veterinárias e os resultados atuais estão em [docs/relatorio-adaptacao.md](docs/relatorio-adaptacao.md) e [docs/relatorio-testes.md](docs/relatorio-testes.md).
+
 **Última atualização:** 05/01/2026  
 **Versão:** 2.0
 

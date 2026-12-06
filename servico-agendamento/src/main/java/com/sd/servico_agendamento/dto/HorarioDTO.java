@@ -7,7 +7,7 @@ import lombok.Data;
 @Builder
 public class HorarioDTO {
     private Long id;
-    private Long medicoId;
+    private Long veterinarioId;
     private String dataHora;
     private boolean disponivel;
 }

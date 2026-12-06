@@ -13,9 +13,12 @@ public class gRPCConfig {
     @Value("${spring.grpc.server.port:9090}")
     private int port;
 
-    @Bean
+    @Value("${grpc.client.host:localhost}")
+    private String host;
+
+    @Bean(destroyMethod = "shutdown")
     public ManagedChannel managedChannel() {
-        return ManagedChannelBuilder.forAddress("localhost", port)
+        return ManagedChannelBuilder.forAddress(host, port)
                 .usePlaintext()
                 .build();
     }

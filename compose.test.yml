@@ -1,0 +1,36 @@
+# Use com --env-file .env.test.example -p veterinaria-teste.
+# Dados e filas ficam nos volumes/rede do projeto separado; nunca use down -v.
+services:
+  notificacoes:
+    environment:
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: 1025
+      EMAIL_SECURE: "false"
+      EMAIL_USER: ""
+      EMAIL_PASS: ""
+      EMAIL_FROM: "Clínica Viva <clinica@example.test>"
+  app-scripts:
+    environment:
+      AUDIT_ISOLATED: "true"
+    volumes:
+      - ./test-results/auditoria:/results
+  spring-test:
+    profiles: [test-tools]
+    build:
+      context: ./servico-agendamento
+      target: build
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/clinica_veterinaria?serverTimezone=America/Fortaleza
+      SPRING_DATASOURCE_USERNAME: veterinaria
+      SPRING_DATASOURCE_PASSWORD: veterinaria_demo_123
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: admin
+      RABBITMQ_PASSWORD: rabbit_demo_123
+      INTERNAL_SERVICE_TOKEN: servico_local_demo_trocar_123456789
+      SERVICE_USUARIOS_URL: http://usuario-interface:5000
+      SERVICE_PAGAMENTOS_URL: http://pagamentos:8000/api/payloads
+      JAVA_TOOL_OPTIONS: -Xmx384m -Duser.timezone=America/Fortaleza
+    volumes:
+      - ./test-results/auditoria/spring:/app/target/surefire-reports
+    command: [mvn, -B, -ntp, test]
+    networks: [veterinaria]

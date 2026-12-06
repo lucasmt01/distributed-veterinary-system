@@ -1,256 +1,121 @@
-"""
-Interface REST para o Serviço de Usuários
-Comunica-se com o serviço via Sockets TCP
-"""
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-import socket
+"""Gateway HTTP de usuários/animais; domínio executado pelo serviço TCP."""
 import json
 import os
+import socket
+import requests
+from flask import Flask, jsonify, request, render_template
+from werkzeug.exceptions import HTTPException
 
 app = Flask(__name__)
-CORS(app)
+app.config['MAX_CONTENT_LENGTH'] = 1048576
 
-# Configurações
-SERVICE_HOST = os.getenv('USER_SERVICE_HOST', 'user_service')
-SERVICE_PORT = int(os.getenv('USER_SERVICE_PORT', 5001))
+
+@app.before_request
+def validate_json_body():
+    if request.method in ('POST', 'PUT') and request.path.startswith(('/users', '/animals')):
+        if not isinstance(request.get_json(), dict):
+            return jsonify(success=False, message='Envie um objeto JSON válido'), 400
+
+
+@app.errorhandler(HTTPException)
+def http_error(error):
+    messages = {400: 'Requisição inválida', 404: 'Rota inexistente', 405: 'Método não permitido',
+                413: 'Requisição excede o limite', 415: 'Envie dados em JSON'}
+    return jsonify(success=False, message=messages.get(error.code, 'Não foi possível concluir a requisição')), error.code
+
 
 def send_to_service(action, data=None):
-    """Envia requisição para o serviço via Socket TCP"""
     try:
-        # Criar socket
-        client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        client_socket.settimeout(10)
-        
-        # Conectar ao serviço
-        client_socket.connect((SERVICE_HOST, SERVICE_PORT))
-        
-        # Preparar mensagem
-        message = {
-            'action': action,
-            'data': data or {}
-        }
-        
-        # Enviar requisição
-        message_json = json.dumps(message)
-        client_socket.sendall(message_json.encode('utf-8'))
-        
-        # Receber resposta
-        response_data = b''
-        while True:
-            chunk = client_socket.recv(4096)
-            if not chunk:
-                break
-            response_data += chunk
-            if len(chunk) < 4096:
-                break
-        
-        # Decodificar resposta
-        response = json.loads(response_data.decode('utf-8'))
-        
-        client_socket.close()
-        return response
-    except socket.timeout:
-        return {'success': False, 'message': 'Timeout na comunicação com o serviço'}
-    except Exception as e:
-        return {'success': False, 'message': f'Erro na comunicação: {str(e)}'}
+        host = os.getenv('USER_SERVICE_HOST', 'usuario-service')
+        with socket.create_connection((host, int(os.getenv('USER_SERVICE_PORT', '5001'))), timeout=10) as client:
+            message = dict(action=action, data=data or {}, token=request.headers.get('Authorization', '').removeprefix('Bearer '))
+            client.sendall((json.dumps(message) + '\n').encode())
+            with client.makefile('rb') as stream:
+                response = stream.readline(1048577)
+            if len(response) > 1048576:
+                raise ValueError('Resposta excede limite')
+            return json.loads(response)
+    except (OSError, ValueError):
+        return dict(success=False, message='Serviço de usuários indisponível', code=503)
 
-@app.route('/health', methods=['GET'])
+
+def respond(action, data=None, success=200, failure=400):
+    result = send_to_service(action, data)
+    return jsonify(result), success if result.get('success') else result.get('code', failure)
+
+
+@app.get('/')
+def home():
+    return render_template('index.html')
+
+
+@app.get('/health')
 def health():
-    """Endpoint de health check"""
-    return jsonify({'status': 'healthy', 'service': 'user_interface'}), 200
+    return respond('health', failure=503)
 
-@app.route('/users', methods=['POST'])
+
+@app.post('/users')
 def create_user():
-    """Cria um novo usuário"""
-    try:
-        data = request.json
-        
-        # Validar campos obrigatórios
-        required_fields = ['name', 'cpf', 'email', 'password', 'role']
-        for field in required_fields:
-            if field not in data:
-                return jsonify({
-                    'success': False,
-                    'message': f'Campo obrigatório ausente: {field}'
-                }), 400
-        
-        # Enviar para o serviço
-        response = send_to_service('create_user', data)
-        
-        status_code = 201 if response.get('success') else 400
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
+    return respond('create_user', request.get_json(), success=201)
 
-@app.route('/users/authenticate', methods=['POST'])
+
+@app.post('/users/authenticate')
 def authenticate():
-    """Autentica um usuário"""
-    try:
-        data = request.json
-        
-        if 'email' not in data or 'password' not in data:
-            return jsonify({
-                'success': False,
-                'message': 'Email e senha são obrigatórios'
-            }), 400
-        
-        response = send_to_service('authenticate', data)
-        
-        status_code = 200 if response.get('success') else 401
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
+    return respond('authenticate', request.get_json(), failure=401)
 
-@app.route('/users/<int:user_id>', methods=['GET'])
-def get_user(user_id):
-    """Retorna informações de um usuário"""
-    try:
-        response = send_to_service('get_user', {'user_id': user_id})
-        
-        status_code = 200 if response.get('success') else 404
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
 
-@app.route('/users/<int:user_id>', methods=['PUT'])
-def update_user(user_id):
-    """Atualiza informações de um usuário"""
-    try:
-        data = request.json
-        data['user_id'] = user_id
-        
-        # Verificar token de autenticação
-        token = request.headers.get('Authorization', '').replace('Bearer ', '')
-        if not token:
-            return jsonify({
-                'success': False,
-                'message': 'Token de autenticação não fornecido'
-            }), 401
-        
-        # Verificar token
-        token_response = send_to_service('verify_token', {'token': token})
-        if not token_response.get('success'):
-            return jsonify({
-                'success': False,
-                'message': 'Token inválido ou expirado'
-            }), 401
-        
-        response = send_to_service('update_user', data)
-        
-        status_code = 200 if response.get('success') else 400
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
-
-@app.route('/users/<int:user_id>', methods=['DELETE'])
-def delete_user(user_id):
-    """Desativa um usuário"""
-    try:
-        # Verificar token de autenticação
-        token = request.headers.get('Authorization', '').replace('Bearer ', '')
-        if not token:
-            return jsonify({
-                'success': False,
-                'message': 'Token de autenticação não fornecido'
-            }), 401
-        
-        # Verificar token
-        token_response = send_to_service('verify_token', {'token': token})
-        if not token_response.get('success'):
-            return jsonify({
-                'success': False,
-                'message': 'Token inválido ou expirado'
-            }), 401
-        
-        # Verificar se é admin
-        payload = token_response.get('payload', {})
-        if payload.get('role') != 'administrador':
-            return jsonify({
-                'success': False,
-                'message': 'Permissão negada. Apenas administradores podem excluir usuários.'
-            }), 403
-        
-        response = send_to_service('delete_user', {'user_id': user_id})
-        
-        status_code = 200 if response.get('success') else 404
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
-
-@app.route('/users', methods=['GET'])
-def list_users():
-    """Lista usuários com filtros opcionais"""
-    try:
-        # Verificar token de autenticação
-        token = request.headers.get('Authorization', '').replace('Bearer ', '')
-        if not token:
-            return jsonify({
-                'success': False,
-                'message': 'Token de autenticação não fornecido'
-            }), 401
-        
-        # Verificar token
-        token_response = send_to_service('verify_token', {'token': token})
-        if not token_response.get('success'):
-            return jsonify({
-                'success': False,
-                'message': 'Token inválido ou expirado'
-            }), 401
-        
-        # Obter filtros da query string
-        filters = {}
-        if 'role' in request.args:
-            filters['role'] = request.args.get('role')
-        if 'active' in request.args:
-            filters['active'] = int(request.args.get('active'))
-        
-        response = send_to_service('list_users', {'filters': filters})
-        
-        status_code = 200 if response.get('success') else 400
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
-
-@app.route('/users/verify-token', methods=['POST'])
+@app.post('/users/verify-token')
 def verify_token():
-    """Verifica a validade de um token"""
+    return respond('verify_token', request.get_json(), failure=401)
+
+
+@app.route('/users/<int:user_id>', methods=['GET', 'PUT', 'DELETE'])
+def user(user_id):
+    data = request.get_json(silent=True) or {}
+    data['user_id'] = user_id
+    return respond({'GET': 'get_user', 'PUT': 'update_user', 'DELETE': 'delete_user'}[request.method], data)
+
+
+@app.get('/users')
+def users():
+    return respond('list_users', {'filters': request.args.to_dict()})
+
+
+@app.route('/animals', methods=['GET', 'POST'])
+def animals():
+    return respond('list_animals' if request.method == 'GET' else 'create_animal',
+                   request.args.to_dict() if request.method == 'GET' else request.get_json(),
+                   success=200 if request.method == 'GET' else 201)
+
+
+@app.put('/animals/<int:animal_id>')
+def update_animal(animal_id):
+    data = request.get_json()
+    data['animal_id'] = animal_id
+    return respond('update_animal', data)
+
+
+@app.route('/api/<path:path>', methods=['GET', 'POST', 'PUT', 'DELETE'])
+def scheduling_proxy(path):
+    if not (path == 'agendamentos' or path.startswith('agendamentos/') or path in ('veterinarios', 'servicos')):
+        return jsonify(message='Rota inexistente'), 404
+    return proxy(os.getenv('AGENDAMENTO_URL', 'http://agendamento:8080') + '/api/' + path)
+
+
+@app.route('/payments/<int:payment_id>', methods=['GET', 'POST'])
+def payment(payment_id):
+    suffix = '/pay' if request.method == 'POST' else ''
+    return proxy(os.getenv('PAGAMENTOS_URL', 'http://pagamentos:8000') + f'/api/payloads/{payment_id}' + suffix)
+
+
+def proxy(url):
     try:
-        data = request.json
-        
-        if 'token' not in data:
-            return jsonify({
-                'success': False,
-                'message': 'Token não fornecido'
-            }), 400
-        
-        response = send_to_service('verify_token', data)
-        
-        status_code = 200 if response.get('success') else 401
-        return jsonify(response), status_code
-    except Exception as e:
-        return jsonify({
-            'success': False,
-            'message': f'Erro ao processar requisição: {str(e)}'
-        }), 500
+        response = requests.request(request.method, url, params=request.args, json=request.get_json(silent=True),
+                                    headers={'Authorization': request.headers.get('Authorization', ''), 'Accept': 'application/json'}, timeout=20)
+        return response.content, response.status_code, {'Content-Type': 'application/json'}
+    except requests.RequestException:
+        return jsonify(message='Serviço temporariamente indisponível'), 503
+
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    app.run(host='0.0.0.0', port=5000, threaded=True)

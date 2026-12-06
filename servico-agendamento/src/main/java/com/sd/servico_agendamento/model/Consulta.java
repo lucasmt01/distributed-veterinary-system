@@ -20,19 +20,22 @@ public class Consulta {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "paciente_id", nullable = false)
-    private Long pacienteId;
+    @Column(name = "tutor_id", nullable = false)
+    private Long tutorId;
 
-    @Column(name = "paciente_email")
-    private String pacienteEmail;
+    @Column(name = "animal_id", nullable = false)
+    private Long animalId;
 
-    @Column(name = "medico_id", nullable = false)
-    private Long medicoId;
+    @Column(name = "tutor_email")
+    private String tutorEmail;
+
+    @Column(name = "veterinario_id", nullable = false)
+    private Long veterinarioId;
 
     @Column(nullable = false)
-    private String especialidade;
+    private String servico;
 
-    @OneToOne
+    @ManyToOne
     @JoinColumn(name = "horario_id", nullable = false)
     private Horario horario;
 

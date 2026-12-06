@@ -1,5 +1,7 @@
 # 🏥 Guia de Integração: Sistema de Consultas Médicas
 
+> Documento histórico do projeto original. Para executar a adaptação veterinária, consulte [README.md](README.md) e [docs/arquitetura.md](docs/arquitetura.md). Os contratos, credenciais e comandos abaixo não representam a versão atual.
+
 Este documento orienta os membros do grupo sobre como integrar seus serviços ao sistema distribuído de consultas médicas.
 
 ---

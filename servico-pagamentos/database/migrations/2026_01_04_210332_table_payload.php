@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::create('payloads', function (Blueprint $table) {
             $table->id();
-            $table->integer('agendamento_id');
+            $table->unsignedBigInteger('agendamento_id')->unique();
             $table->decimal('total', 10, 2);
             $table->string('status');
             $table->string('payment_method');

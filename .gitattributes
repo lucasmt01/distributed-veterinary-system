@@ -3,3 +3,19 @@
 
 # Enforce default behavior for other files
 * text=auto
+
+# Arquivos de execução/configuração dos containers Linux.
+# Aplicar nos próximos checkouts; não renormalizar o repositório inteiro.
+Dockerfile* text eol=lf
+*.py text eol=lf
+*.proto text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.properties text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.php text eol=lf
+*.java text eol=lf
+*.xml text eol=lf
+*.json text eol=lf
+.env* text eol=lf

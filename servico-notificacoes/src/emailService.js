@@ -19,7 +19,9 @@ class EmailService {
         host: config.email.host,
         port: config.email.port,
         secure: config.email.secure,
-        auth: config.email.auth
+        auth: config.email.auth.user ? config.email.auth : undefined,
+        connectionTimeout: 5000,
+        socketTimeout: 10000
       });
 
       console.log('✅ Transportador de e-mail inicializado com sucesso.');
@@ -62,6 +64,9 @@ class EmailService {
    * @param {string} message - Mensagem principal
    */
   formatEmailTemplate(subject, message) {
+    const escape = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+    subject = escape(subject);
+    message = escape(message);
     return `
       <!DOCTYPE html>
       <html>
@@ -99,7 +104,7 @@ class EmailService {
       </head>
       <body>
         <div class="header">
-          <h2>Sistema de Consultas Médicas</h2>
+          <h2>Clínica Veterinária</h2>
         </div>
         <div class="content">
           <h3>${subject}</h3>

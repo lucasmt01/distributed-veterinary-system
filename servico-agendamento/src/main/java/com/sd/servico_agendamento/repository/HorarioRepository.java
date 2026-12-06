@@ -10,7 +10,8 @@ import java.util.Optional;
 
 @Repository
 public interface HorarioRepository extends JpaRepository<Horario, Long> {
-    List<Horario> findByMedicoIdAndEspecialidadeAndDisponivelTrue(Long medicoId, String especialidade);
-    List<Horario> findByMedicoIdAndDataHoraBetweenAndDisponivelTrue(Long medicoId, LocalDateTime start, LocalDateTime end);
-    Optional<Horario> findByMedicoIdAndDataHora(Long medicoId, LocalDateTime dataHora);
+    List<Horario> findByVeterinarioIdAndServicoAndDisponivelTrue(Long veterinarioId, String servico);
+    List<Horario> findByVeterinarioIdAndDataHoraBetweenAndDisponivelTrue(Long veterinarioId, LocalDateTime start, LocalDateTime end);
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<Horario> findByVeterinarioIdAndDataHora(Long veterinarioId, LocalDateTime dataHora);
 }

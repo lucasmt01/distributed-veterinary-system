@@ -10,7 +10,7 @@ async function startService() {
 
     // Lista os parâmetros carregados para conferência visual no console
     console.log('📋 Parâmetros de Configuração:');
-    console.log(`   - URL RabbitMQ: ${config.rabbitmq.url}`);
+    console.log('   - Protocolo: AMQP/RabbitMQ');
     console.log(`   - Tópico: ${config.rabbitmq.topic}`);
     console.log(`   - Exchange: ${config.rabbitmq.exchange}`);
     console.log(`   - Host SMTP: ${config.email.host}`);
@@ -78,3 +78,8 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 startService();
+
+require('http').createServer((request, response) => {
+    response.writeHead(rabbitmqService.isConnected ? 200 : 503, {'Content-Type':'application/json'});
+    response.end(JSON.stringify({ready:rabbitmqService.isConnected}));
+}).listen(config.service.port, '0.0.0.0');

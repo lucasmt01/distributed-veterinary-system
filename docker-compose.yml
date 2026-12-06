@@ -1,182 +1,206 @@
-version: "3.8"
+name: veterinaria
+
+x-app-env: &app-env
+  TZ: America/Fortaleza
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:-admin}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rabbit_demo_123}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-servico_local_demo_trocar_123456789}
 
 services:
-  rabbitmq:
-    image: rabbitmq:3-management
-    container_name: rabbitmq
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    environment:
-      RABBITMQ_DEFAULT_USER: admin
-      RABBITMQ_DEFAULT_PASS: admin
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    networks:
-      - consulta-medica-network
-    healthcheck:
-      test: [ "CMD", "rabbitmq-diagnostics", "ping" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   db:
     image: mysql:8.0
-    container_name: bd
     environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
-      MYSQL_DATABASE: consultamedica
-      MYSQL_USER: user
-      MYSQL_PASSWORD: userpassword
-    ports:
-      - "3306:3306"
-    volumes:
-      - db_data:/var/lib/mysql
-    networks:
-      - consulta-medica-network
+      TZ: America/Fortaleza
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_demo_123}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-clinica_veterinaria}
+      MYSQL_USER: ${MYSQL_USER:-veterinaria}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-veterinaria_demo_123}
+    ports: ["127.0.0.1:${MYSQL_PORT:-3306}:3306"]
+    volumes: ["mysql_veterinaria:/var/lib/mysql"]
     healthcheck:
-      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost" ]
-      interval: 10s
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD $$MYSQL_DATABASE -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 40
+    restart: unless-stopped
+    networks: [veterinaria]
+
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit_demo_123}
+    ports: ["127.0.0.1:${AMQP_PORT:-5672}:5672", "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"]
+    volumes: ["rabbitmq_veterinaria:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    networks: [veterinaria]
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+    volumes: ["mailpit_veterinaria:/data"]
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    restart: unless-stopped
+    networks: [veterinaria]
 
   notificacoes:
     build: ./servico-notificacoes
-    container_name: servico-notificacoes
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-    env_file:
-      - .env
     environment:
-      RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672
+      <<: *app-env
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-rabbit_demo_123}@rabbitmq:5672
       RABBITMQ_TOPIC: sd/notificacoes
-      EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
-      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST: ${EMAIL_HOST:-mailpit}
+      EMAIL_PORT: ${EMAIL_PORT:-1025}
       EMAIL_SECURE: ${EMAIL_SECURE:-false}
-      EMAIL_USER: ${EMAIL_USER}
-      EMAIL_PASS: ${EMAIL_PASS}
-      EMAIL_FROM: ${EMAIL_FROM:-Sistema de Consultas Médicas <noreply@consultamedica.com>}
-      NODE_ENV: production
-    networks:
-      - consulta-medica-network
+      EMAIL_USER: ${EMAIL_USER:-}
+      EMAIL_PASS: ${EMAIL_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Clínica Veterinária <clinica@example.test>}
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      mailpit: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3003',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
+    networks: [veterinaria]
 
   pagamentos:
     build: ./servico-pagamentos
-    container_name: laravel-api
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      db:
-        condition: service_healthy
-    ports:
-      - "8000:8000"
     environment:
+      <<: *app-env
+      APP_KEY: ${APP_KEY:-base64:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=}
+      APP_ENV: local
+      APP_DEBUG: "false"
+      LOG_CHANNEL: stderr
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      PHP_CLI_SERVER_WORKERS: 4
       DB_CONNECTION: mysql
       DB_HOST: db
       DB_PORT: 3306
-      DB_DATABASE: consultamedica
-      DB_USERNAME: user
-      DB_PASSWORD: userpassword
-      RABBITMQ_HOST: rabbitmq
+      DB_DATABASE: ${MYSQL_DATABASE:-clinica_veterinaria}
+      DB_USERNAME: ${MYSQL_USER:-veterinaria}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-veterinaria_demo_123}
       RABBITMQ_PORT: 5672
-      RABBITMQ_USER: admin
-      RABBITMQ_PASSWORD: admin
       RABBITMQ_VHOST: /
-    restart: unless-stopped
-    volumes:
-      - ./servico-pagamentos:/var/www
-    command: sh -c "composer install --no-interaction && php artisan migrate --force && php artisan serve --host=0.0.0.0 --port=8000"
-    networks:
-      - consulta-medica-network
-
-  agendamento:
-    build:
-      context: ./servico-agendamento
-      dockerfile: Dockerfile
-    container_name: servico-agendamento
-    ports:
-      - "8080:8080"
-      - "9090:9090"
-    environment:
-      - SPRING_DATASOURCE_URL=jdbc:mysql://db:3306/consultamedica?createDatabaseIfNotExist=true&serverTimezone=UTC
-      - SPRING_DATASOURCE_USERNAME=user
-      - SPRING_DATASOURCE_PASSWORD=userpassword
-      - GRPC_SERVER_PORT=9090
-      - RABBITMQ_HOST=rabbitmq
-      - SERVICE_PAGAMENTOS_URL=http://pagamentos:8000/api/payloads
+      USUARIOS_URL: http://usuario-interface:5000
+      AGENDAMENTO_URL: http://agendamento-interface:8080
+    command: ["sh", "/var/www/start.sh"]
+    ports: ["127.0.0.1:${PAYMENTS_PORT:-8000}:8000"]
     depends_on:
-      db:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-      - consulta-medica-network
+      db: {condition: service_healthy}
+      notificacoes: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://localhost:8000/up')===false?1:0);"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     restart: unless-stopped
+    networks: [veterinaria]
 
   usuario-service:
     build:
       context: ./servico-usuario
       dockerfile: Dockerfile.service
-    container_name: servico-usuario
     environment:
-      DATABASE_URL: mysql://user:userpassword@db:3306/consultamedica
+      <<: *app-env
+      JWT_SECRET: ${JWT_SECRET:-jwt_local_demo_trocar_1234567890123456789}
+      SEED_DEMO: ${SEED_DEMO:-true}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-DemoVet123!}
       DB_HOST: db
-      DB_PORT: 3306
-      DB_NAME: consultamedica
-      DB_USER: user
-      DB_PASSWORD: userpassword
-      RABBITMQ_HOST: rabbitmq
+      DB_NAME: ${MYSQL_DATABASE:-clinica_veterinaria}
+      DB_USER: ${MYSQL_USER:-veterinaria}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-veterinaria_demo_123}
     depends_on:
-      db:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    ports:
-      - "5001:5001"
-    networks:
-      - consulta-medica-network
+      db: {condition: service_healthy}
+      notificacoes: {condition: service_healthy}
     restart: unless-stopped
+    networks: [veterinaria]
 
   usuario-interface:
     build:
       context: ./servico-usuario
       dockerfile: Dockerfile.interface
-    container_name: servico-usuario-interface
     environment:
-      USER_SERVICE_HOST: servico-usuario
+      USER_SERVICE_HOST: usuario-service
       USER_SERVICE_PORT: 5001
-    depends_on:
-      - usuario-service
-    ports:
-      - "5000:5000"
-    networks:
-      - consulta-medica-network
+      AGENDAMENTO_URL: http://agendamento-interface:8080
+      PAGAMENTOS_URL: http://pagamentos:8000
+    ports: ["127.0.0.1:${WEB_PORT:-5000}:5000"]
+    depends_on: [usuario-service]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health',timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
     restart: unless-stopped
+    networks: [veterinaria]
+
+  agendamento:
+    build: ./servico-agendamento
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/${MYSQL_DATABASE:-clinica_veterinaria}?serverTimezone=America/Fortaleza
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-veterinaria}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-veterinaria_demo_123}
+      SERVICE_PAGAMENTOS_URL: http://pagamentos:8000/api/payloads
+      SERVICE_USUARIOS_URL: http://usuario-interface:5000
+      JAVA_TOOL_OPTIONS: -Xms128m -Xmx384m -Duser.timezone=America/Fortaleza
+    depends_on:
+      pagamentos: {condition: service_healthy}
+      usuario-interface: {condition: service_healthy}
+    restart: unless-stopped
+    networks: [veterinaria]
+
+  agendamento-interface:
+    build:
+      context: ./servico-agendamento
+      dockerfile: Dockerfile.gateway
+    environment:
+      GRPC_TARGET: agendamento:9090
+    ports: ["127.0.0.1:${SCHEDULING_PORT:-8080}:8080"]
+    depends_on: [agendamento]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health',timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
+    networks: [veterinaria]
 
   app-scripts:
-    build:
-      context: ./scripts
-      dockerfile: Dockerfile
-    container_name: app-scripts
-    volumes:
-      - ./scripts:/app
+    build: ./scripts
+    environment:
+      <<: *app-env
+      API_USUARIOS: http://usuario-interface:5000
+      API_AGENDAMENTO: http://agendamento-interface:8080
+      API_PAGAMENTOS: http://pagamentos:8000
+      MAILPIT_URL: http://mailpit:8025
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-DemoVet123!}
+      DB_HOST: db
+      DB_NAME: ${MYSQL_DATABASE:-clinica_veterinaria}
+      DB_USER: ${MYSQL_USER:-veterinaria}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-veterinaria_demo_123}
+    volumes: ["./scripts:/app", "./test-results:/results"]
     depends_on:
-      usuario-interface:
-        condition: service_started
-      agendamento:
-        condition: service_started
-    networks:
-      - consulta-medica-network
-    command: sh -c "python init_system.py && echo '✅ Inicialização concluída. Container pronto para uso interativo.' && tail -f /dev/null"
-    restart: unless-stopped
+      agendamento-interface: {condition: service_healthy}
+    command: ["python", "init_system.py"]
+    networks: [veterinaria]
 
 volumes:
-  rabbitmq_data:
-  db_data:
-
+  mysql_veterinaria:
+  rabbitmq_veterinaria:
+  mailpit_veterinaria:
 
 networks:
-  consulta-medica-network:
+  veterinaria:
     driver: bridge
