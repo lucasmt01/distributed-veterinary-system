@@ -15,7 +15,7 @@
 
 Os resultados efetivamente executados e eventuais limitações estão em [relatorio-testes.md](docs/relatorio-testes.md). Não se trata de aplicação de produção ou cobrança financeira real.
 
-A referência acadêmica vigente é a orientação **Projeto Final (2026)** fornecida pelo grupo: pelo menos três tecnologias entre Sockets, gRPC, HTTP/REST, RMI e RabbitMQ. Esta solução usa quatro delas. Docker Compose é aceito sem penalização; Kubernetes é somente bônus. Documento e projeto no GitHub: **07/12**; apresentação e arguição: **08/12**, conforme o PDF. A [auditoria final](docs/auditoria-final.md) registra a rastreabilidade e as pendências humanas de entrega.
+A referência acadêmica vigente é a orientação **Projeto Final (2026)** fornecida pelo grupo: pelo menos três tecnologias entre Sockets, gRPC, HTTP/REST, RMI e RabbitMQ. Esta solução usa quatro delas e é orquestrada via **Kubernetes** (namespace `veterinaria`, atendendo inclusive ao bônus de orquestração). Documento e projeto no GitHub: **07/12**; apresentação e arguição: **08/12**, conforme o PDF.
 
 ## Arquitetura e tecnologias
 
@@ -47,45 +47,55 @@ flowchart LR
     S -->|SQL: vagas do seed e verificações| DB
 ```
 
-O gRPC principal atravessa containers e linguagens **Python → Java**. O Java valida o JWT por HTTP na API de usuários, que consulta o serviço TCP; pagamentos também utiliza essa API para autorizar o acesso do tutor. O gateway REST Java original foi preservado internamente; a entrada pública de agendamento é o gateway Python. TCP e gRPC ficam disponíveis somente na rede Docker. RabbitMQ é o broker implementado. Detalhes, mensagens, tabelas e consistência: [arquitetura.md](docs/arquitetura.md).
+O gRPC principal atravessa pods e linguagens **Python → Java**. O Java valida o JWT por HTTP na API de usuários, que consulta o serviço TCP; pagamentos também utiliza essa API para autorizar o acesso do tutor. O gateway REST Java original foi preservado internamente; a entrada pública de agendamento é o gateway Python. TCP (`5001`) e gRPC (`9090`) ficam disponíveis somente na rede interna do cluster Kubernetes. RabbitMQ é o broker implementado. Detalhes, mensagens, tabelas e consistência: [arquitetura.md](docs/arquitetura.md).
 
-## Executar no Windows / PowerShell 5.1
+## Executar com Kubernetes (Windows / PowerShell 5.1)
 
-Pré-requisitos: Git e Docker Desktop iniciado com engine Linux/Compose v2. Não é necessário instalar Python, PHP, Maven ou Node.js no host. Reserve memória para os containers; a JVM usa no máximo 384 MB de heap.
+Pré-requisitos: Git, `kubectl` e **Docker Desktop** iniciado com **Kubernetes habilitado** (testado no modo `kind` / `desktop-control-plane`). Não é necessário instalar Python, PHP, Maven ou Node.js no host. Reserve memória para os pods; a JVM usa no máximo 384 MB de heap.
 
 ```powershell
 git clone https://github.com/lucasmt01/distributed-veterinary-system.git
 Set-Location distributed-veterinary-system
-Copy-Item .env.example .env  # somente na primeira execução
-.\iniciar-sistema.ps1
+.\iniciar-k8s.ps1
 ```
 
-O script valida a configuração, constrói imagens, aguarda os serviços e popula dados fictícios. Não para outros projetos nem remove volumes. Após o primeiro build:
+O script `iniciar-k8s.ps1` constrói as 7 imagens Docker, importa-as para o nó `kind` (`desktop-control-plane`), aplica os manifestos de `k8s/` no namespace `veterinaria`, aguarda todos os `Deployment`s ficarem prontos e executa o `Job` `app-scripts-seed` para popular os dados fictícios. Após o primeiro build:
 
 ```powershell
-.\iniciar-sistema.ps1 -SemBuild
+.\iniciar-k8s.ps1 -SemBuild
 ```
 
-Alternativa manual:
+Em seguida, para expor os serviços no `localhost` via `port-forward` e acessar no navegador:
 
 ```powershell
-docker compose config --quiet
-$env:COMPOSE_PARALLEL_LIMIT = '1'
-docker compose build
-docker compose up -d
-docker compose logs app-scripts
-docker compose ps -a
+.\expor-k8s.ps1
 ```
 
-`app-scripts` é um job de seed: **Exited (0)** indica sucesso. Para repopular horários futuros, sem duplicar usuários/animais/horários ou reabrir reservas:
+Alternativa manual passo a passo com `kubectl`:
 
 ```powershell
-docker compose run --rm app-scripts python init_system.py
+kubectl apply -f k8s/00-namespace.yaml
+kubectl apply -f k8s/01-config.yaml
+kubectl apply -f k8s/02-infra.yaml
+kubectl -n veterinaria rollout status deployment/db deployment/rabbitmq deployment/mailpit
+kubectl apply -f k8s/03-services.yaml
+kubectl apply -f k8s/04-seed-job.yaml
+kubectl -n veterinaria wait --for=condition=complete job/app-scripts-seed --timeout=180s
+kubectl -n veterinaria get pods,svc
 ```
 
-O bootstrap de administrador só ocorre com `SEED_DEMO=true`. O seed usa a senha `DEMO_PASSWORD`; alterar essa variável não modifica senhas de contas que já existem.
+`app-scripts-seed` é um `Job` idempotente de seed: status **Completed** indica sucesso. Para reexecutar o seed sem duplicar usuários/animais/horários ou reabrir reservas:
+
+```powershell
+kubectl -n veterinaria delete job app-scripts-seed --ignore-not-found
+kubectl apply -f k8s/04-seed-job.yaml
+```
+
+O bootstrap de administrador só ocorre com `SEED_DEMO=true`. O seed usa a senha `DEMO_PASSWORD` definida em `k8s/01-config.yaml`.
 
 ## Acessos e configuração
+
+Com `.\expor-k8s.ps1` ativo, os serviços ficam disponíveis localmente nas portas abaixo:
 
 | Endereço padrão | Finalidade |
 |---|---|
@@ -94,17 +104,14 @@ O bootstrap de administrador só ocorre com `SEED_DEMO=true`. O seed usa a senha
 | http://localhost:8000 | API de pagamentos simulados |
 | http://localhost:8025 | E-mails capturados pelo Mailpit |
 | http://localhost:15672 | RabbitMQ Management |
-| `127.0.0.1:3306` | MySQL para inspeção local |
-| `127.0.0.1:5672` | AMQP para demonstração |
-| `usuario-service:5001` | TCP interno |
-| `agendamento:9090` | gRPC interno |
+| `usuario-service:5001` | TCP interno (ClusterIP) |
+| `agendamento:9090` | gRPC interno (ClusterIP) |
 | `mailpit:1025` | SMTP interno |
+| `db:3306` | MySQL interno (ClusterIP) |
 
-Os acessos publicados são limitados ao loopback do host. Portas configuráveis no `.env`: `WEB_PORT`, `SCHEDULING_PORT`, `PAYMENTS_PORT`, `MYSQL_PORT`, `AMQP_PORT`, `RABBITMQ_UI_PORT`, `MAILPIT_PORT`.
+As configurações e credenciais de demonstração ficam centralizadas em [k8s/01-config.yaml](k8s/01-config.yaml) (`ConfigMap` `veterinaria-config` e `Secret` `veterinaria-secrets`). O banco padrão é `clinica_veterinaria`. A persistência usa `PersistentVolumeClaim`s (`mysql-pvc`, `rabbitmq-pvc`, `mailpit-pvc`). Para manter os dados entre reinicializações de pods, não remova o namespace `veterinaria`.
 
-O exemplo contém todas as variáveis do Compose: credenciais fictícias de MySQL/RabbitMQ, `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `APP_KEY`, `SEED_DEMO`, `DEMO_PASSWORD` e SMTP. O banco padrão é `clinica_veterinaria`. Volumes `veterinaria_mysql_veterinaria`, `veterinaria_rabbitmq_veterinaria` e `veterinaria_mailpit_veterinaria` persistem entre reinicializações. Dados do banco médico anterior não são migrados automaticamente. Não execute `down -v` para reiniciar.
-
-SMTP externo: configure `EMAIL_HOST`, `EMAIL_PORT` (587 para STARTTLS, 465 para TLS implícito), `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` no `.env`, e recrie apenas `notificacoes`. Deixe `EMAIL_USER`/`EMAIL_PASS` vazios para Mailpit. Não versione `.env` nem use credenciais pessoais na demonstração. Caracteres reservados em credenciais AMQP precisam de percent encoding na URL; o exemplo usa valores simples.
+SMTP externo: ajuste `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASS` e `EMAIL_FROM` em [k8s/01-config.yaml](k8s/01-config.yaml), reaplique com `kubectl apply -f k8s/01-config.yaml` e reinicie `notificacoes` (`kubectl -n veterinaria rollout restart deployment/notificacoes`). Deixe `EMAIL_USER`/`EMAIL_PASS` vazios para usar o Mailpit.
 
 ## Dados fictícios
 
@@ -124,77 +131,43 @@ RabbitMQ: usuário `admin`, senha `rabbit_demo_123` no exemplo. MySQL: usuário 
 
 ## Testes e cliente
 
-```powershell
-docker compose run --rm app-scripts python test_veterinary.py
-docker compose run --rm app-scripts python veterinaria.py
-docker compose exec pagamentos php artisan test
-```
-
-A suíte de integração usa contas únicas `@example.test`, verifica contratos reais, autorização, concorrência, pagamento, cancelamento, e-mail e DLQ. Grava `test-results/integration.json` no host. Não utiliza mocks. Os dois testes Laravel originais são exemplos e não substituem a integração. Consulte a evidência e os procedimentos de falhas/persistência no [relatório de testes](docs/relatorio-testes.md). Scripts médicos antigos são históricos e não representam o novo contrato; use `veterinaria.py`.
-
-Os testes criam registros identificáveis, sem removê-los. Para preservar a apresentação, prefira o projeto separado `veterinaria-teste`:
+Com o cluster rodando e as portas expostas via `.\expor-k8s.ps1`:
 
 ```powershell
-docker compose --env-file .env.test.example -p veterinaria-teste -f docker-compose.yml -f compose.test.yml up -d --build --wait db rabbitmq mailpit notificacoes pagamentos usuario-service usuario-interface agendamento agendamento-interface
-docker compose --env-file .env.test.example -p veterinaria-teste -f docker-compose.yml -f compose.test.yml run --rm --build --no-deps app-scripts python init_system.py
-docker compose --env-file .env.test.example -p veterinaria-teste -f docker-compose.yml -f compose.test.yml run --rm --no-deps app-scripts python test_veterinary.py
-docker compose --env-file .env.test.example -p veterinaria-teste -f docker-compose.yml -f compose.test.yml run --rm --no-deps app-scripts python audit_retest.py
+# Cliente interativo (com Python + requests no host)
+python scripts/veterinaria.py
+
+# Testes unitários do Laravel dentro do pod de pagamentos
+kubectl -n veterinaria exec deploy/pagamentos -- php artisan test
+
+# Suíte de integração rodando em um pod temporário no cluster
+kubectl -n veterinaria run test-runner --rm -it --restart=Never --image=veterinaria-app-scripts:latest --image-pull-policy=IfNotPresent --env-from=configmap/veterinaria-config --env-from=secret/veterinaria-secrets -- python test_veterinary.py
 ```
 
-Esse ambiente usa web **5002**, agenda **8082**, pagamentos **8002**, Mailpit **8026**, RabbitMQ **15673**, MySQL **3307** e volumes próprios. O SMTP de teste é fixado no Mailpit pelo override. Resultados ficam em `test-results/auditoria/`. Não execute suites simultâneas na mesma base. A auditoria extra recusa execução sem a configuração isolada.
-
-Playwright reproduzível (Node.js necessário somente para os testes no host):
-
-```powershell
-Push-Location scripts
-npm.cmd ci
-npx.cmd playwright install chromium
-Pop-Location
-$env:WEB_URL = 'http://localhost:5002'
-$env:RESULTS_DIR = Join-Path (Get-Location) 'test-results/auditoria'
-node scripts/test_ui.cjs
-node scripts/audit_ui.cjs
-```
-
-`CHROME_PATH` é opcional para usar um navegador já instalado. O lockfile está em `scripts/`; nenhum teste depende de `tmp/` ou de um caminho do computador de origem. Resultados e limites da auditoria estão em [auditoria-final.md](docs/auditoria-final.md).
-
-## Apresentação sem dados de testes
-
-```powershell
-.\preparar-apresentacao.ps1
-# Depois do primeiro build:
-.\preparar-apresentacao.ps1 -SemBuild
-```
-
-Cria o projeto **veterinaria-apresentacao**, independente da instalação principal e dos testes: web **http://localhost:5003**, agenda **8083**, pagamentos **8003**, Mailpit **8027**, RabbitMQ **15674**, MySQL **3308**. Somente o seed é executado, com seis contas fictícias, quatro animais e vagas futuras. Não execute testes nessa instalação. Na primeira execução não há registros de testes; nas seguintes os dados da própria apresentação são preservados. O script nunca limpa registros/volumes e força SMTP local. Volumes já existentes não são substituídos. Para parar somente essa instalação:
-
-```powershell
-docker compose --env-file .env.apresentacao.example -p veterinaria-apresentacao -f docker-compose.yml -f compose.apresentacao.yml stop
-```
+A suíte de integração usa contas únicas `@example.test`, verifica contratos reais, autorização, concorrência, pagamento, cancelamento, e-mail e DLQ. Não utiliza mocks.
 
 ## Operação e estrutura
 
 ```powershell
-docker compose logs --tail 100
-docker compose logs -f agendamento notificacoes pagamentos
-docker compose restart usuario-service agendamento notificacoes
-docker compose stop
-docker compose start
-docker compose down  # preserva volumes
+kubectl -n veterinaria get pods,svc,pvc,jobs
+kubectl -n veterinaria logs -f deployment/agendamento
+kubectl -n veterinaria logs --tail=100 deployment/notificacoes
+kubectl -n veterinaria rollout restart deployment/usuario-service deployment/agendamento deployment/notificacoes
+kubectl delete namespace veterinaria  # remove toda a stack do cluster
 ```
 
-Se uma porta estiver ocupada, altere o respectivo `*_PORT` no `.env`. Se o engine estiver inacessível, inicie o Docker Desktop. Em falha de build, consulte o primeiro erro: o PHP foi fixado em 8.4 para respeitar o `composer.lock`. Build Java usa Maven da imagem e não depende de cache local do host. Filas de retry/DLQ podem ser inspecionadas no painel RabbitMQ.
+No **Docker Desktop**, acesse a aba **Kubernetes** e selecione o namespace **`veterinaria`** para visualizar Pods, Deployments, Services e PVCs. Em falha de build, o PHP está fixado em 8.4 para respeitar o `composer.lock`, e o build Java usa Maven dentro da imagem sem depender de cache local do host. Filas de retry/DLQ podem ser inspecionadas no painel do RabbitMQ (`http://localhost:15672`).
 
-| Diretório | Responsabilidade |
+| Diretório / Arquivo | Responsabilidade |
 |---|---|
+| `k8s/` | Manifestos Kubernetes (`Namespace`, `ConfigMap`, `Secret`, `PVC`, `Deployment`, `Service`, `Job`) |
+| `iniciar-k8s.ps1` / `expor-k8s.ps1` | Automação de build/deploy no `kind` e exposição via `port-forward` |
 | `servico-usuario/` | TCP Python, modelos de tutores/animais, Flask, HTML/CSS/JS |
 | `servico-agendamento/` | Spring/JPA, protobuf, gRPC Java e gateway Python |
 | `servico-pagamentos/` | Laravel, migrations, pagamentos e eventos persistidos |
 | `servico-notificacoes/` | Consumidor AMQP e remetente SMTP |
-| `scripts/` | Seed, cliente e testes de integração |
-| `docs/` | Diagnóstico, arquitetura, adaptação, testes, demonstração e progresso |
-
-Roteiro para apresentação: [roteiro-demonstracao.md](docs/roteiro-demonstracao.md). Estado persistente das atividades: [PROGRESSO.md](docs/PROGRESSO.md). Documentos históricos `IMPLEMENTACAO.md` e `MUDANCAS.md` descrevem o projeto de origem; prevalecem este README e `docs/`.
+| `scripts/` | Seed (`init_system.py`), cliente CLI (`veterinaria.py`) e suíte de integração (`test_veterinary.py`) |
+| `docs/` | Arquitetura, entrega e evidências |
 
 ## Equipe e divisão de atividades
 
