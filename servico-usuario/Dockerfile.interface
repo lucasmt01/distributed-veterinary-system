@@ -12,6 +12,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copiar código da interface
 COPY user_interface.py .
+COPY templates ./templates
+COPY static ./static
 
 # Copiar script de inicialização
 COPY start-interface.sh /app/start-interface.sh

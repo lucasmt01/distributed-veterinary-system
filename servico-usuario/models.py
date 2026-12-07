@@ -2,7 +2,7 @@
 Modelos de dados para o Serviço de Usuários
 """
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Enum
+from sqlalchemy import Column, Integer, String, DateTime, Enum, ForeignKey, Date, Numeric, Text
 from sqlalchemy.ext.declarative import declarative_base
 import enum
 
@@ -10,8 +10,8 @@ Base = declarative_base()
 
 class UserRole(enum.Enum):
     """Tipos de usuários do sistema"""
-    PATIENT = "paciente"
-    DOCTOR = "medico"
+    PATIENT = "tutor"
+    DOCTOR = "veterinario"
     RECEPTIONIST = "recepcionista"
     ADMIN = "administrador"
 
@@ -21,7 +21,7 @@ class User(Base):
     
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(100), nullable=False)
-    cpf = Column(String(14), unique=True, nullable=False)
+    cpf = Column(String(14), unique=True, nullable=True)
     email = Column(String(100), unique=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
     role = Column(Enum(UserRole), nullable=False)
@@ -49,3 +49,27 @@ class User(Base):
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None
         }
+
+
+class Animal(Base):
+    __tablename__ = 'animais'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tutor_id = Column(Integer, ForeignKey('app_users.id'), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    species = Column(String(40), nullable=False)
+    breed = Column(String(100))
+    birth_date = Column(Date)
+    sex = Column(String(20))
+    weight = Column(Numeric(6, 2))
+
+    def to_dict(self):
+        return {key: (value.isoformat() if key == 'birth_date' and value else
+                      float(value) if key == 'weight' and value is not None else value)
+                for key, value in ((c.name, getattr(self, c.name)) for c in self.__table__.columns)}
+
+
+class UserNotification(Base):
+    __tablename__ = 'user_notifications'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    body = Column(Text, nullable=False)
+    processed = Column(Integer, default=0, nullable=False)

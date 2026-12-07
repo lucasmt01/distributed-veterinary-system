@@ -29,9 +29,15 @@ public class NotificationProducer {
 
         try {
             log.info("Enviando notificação para RabbitMQ: {}", email);
-            rabbitTemplate.convertAndSend(exchange, routingKey, notificacao);
+            var correlation = new org.springframework.amqp.rabbit.connection.CorrelationData(java.util.UUID.randomUUID().toString());
+            rabbitTemplate.convertAndSend(exchange, routingKey, notificacao, correlation);
+            var confirm = correlation.getFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (!confirm.isAck() || correlation.getReturned() != null) {
+                throw new IllegalStateException("Broker não confirmou a entrega roteada");
+            }
         } catch (Exception e) {
             log.error("Erro ao enviar notificação para RabbitMQ: {}", e.getMessage());
+            throw new IllegalStateException("Notificação permanece pendente", e);
         }
     }
 }

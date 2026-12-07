@@ -10,14 +10,14 @@ module.exports = {
   },
   // SMTP Email
   email: {
-    host: process.env.EMAIL_HOST || 'smtp.gmail.com',
-    port: parseInt(process.env.EMAIL_PORT) || 587,
+    host: process.env.EMAIL_HOST || 'mailpit',
+    port: parseInt(process.env.EMAIL_PORT) || 1025,
     secure: process.env.EMAIL_SECURE === 'true',
     auth: {
       user: process.env.EMAIL_USER,
       pass: process.env.EMAIL_PASS
     },
-    from: process.env.EMAIL_FROM || 'Sistema de Consultas Médicas <noreply@consultamedica.com>'
+    from: process.env.EMAIL_FROM || 'Clínica Veterinária <clinica@example.test>'
   },
   // General
   service: {

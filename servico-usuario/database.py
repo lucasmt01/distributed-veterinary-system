@@ -12,7 +12,7 @@ from models import Base
 # Configuração do banco de dados
 DB_HOST = os.getenv('DB_HOST', 'db')
 DB_PORT = os.getenv('DB_PORT', '3306')
-DB_NAME = os.getenv('DB_NAME', 'consultamedica')
+DB_NAME = os.getenv('DB_NAME', 'clinica_veterinaria')
 DB_USER = os.getenv('DB_USER', 'user')
 DB_PASSWORD = os.getenv('DB_PASSWORD', 'userpassword')
 

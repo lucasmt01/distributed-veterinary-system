@@ -1,29 +1,21 @@
 package com.sd.servico_agendamento.client;
-
 import com.sd.servico_agendamento.dto.PagamentoRequestDTO;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.http.*;
 
-@Component
-@RequiredArgsConstructor
-@Slf4j
+@Component @RequiredArgsConstructor
 public class PagamentoClient {
-
-    private final RestTemplate restTemplate;
-
-    @Value("${service.pagamentos.url}")
-    private String paymentServiceUrl;
-
+    private final RestTemplate http;
+    @Value("${service.pagamentos.url}") private String url;
+    @Value("${service.internal-token}") private String token;
+    private HttpHeaders headers() {var h=new HttpHeaders();h.set("X-Service-Token",token);h.setContentType(MediaType.APPLICATION_JSON);return h;}
     public void solicitarPagamento(PagamentoRequestDTO request) {
-        try {
-            log.info("Solicitando pagamento para agendamento {}: URL={}", request.getAgendamentoId(), paymentServiceUrl);
-            restTemplate.postForEntity(paymentServiceUrl, request, Object.class);
-            log.info("Pagamento solicitado com sucesso.");
-        } catch (Exception e) {
-            log.error("Erro ao solicitar pagamento para agendamento {}: {}", request.getAgendamentoId(), e.getMessage());
-        }
+        http.exchange(url,HttpMethod.POST,new HttpEntity<>(request,headers()),Object.class);
+    }
+    public void cancelar(long id) {
+        http.exchange(url+"/by-appointment/"+id+"/cancel",HttpMethod.POST,new HttpEntity<>(headers()),Object.class);
     }
 }

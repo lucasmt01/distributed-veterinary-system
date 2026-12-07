@@ -2,7 +2,7 @@ const amqp = require('amqplib');
 require('dotenv').config();
 
 const config = {
-    rabbitmqUrl: process.env.RABBITMQ_URL || 'amqp://admin:admin@localhost:5672',
+    rabbitmqUrl: process.env.RABBITMQ_URL || 'amqp://admin:rabbit_demo_123@localhost:5672',
     exchange: 'notificacoes_exchange',
     topic: 'sd/notificacoes'
 };
@@ -21,8 +21,8 @@ async function enviarNotificacaoTeste() {
 
         // Mensagem de teste
         const notificacao = {
-            email: 'roddanadao@gmail.com',
-            assunto: 'Teste de Notificação - Sistema de Consultas Médicas',
+            email: 'notificacao.teste@example.test',
+            assunto: 'Teste de Notificação - Clínica Viva',
             mensagem: 'Esta é uma mensagem de teste do sistema de notificações. Se você recebeu este e-mail, o serviço está operando corretamente!'
         };
 

@@ -41,11 +41,13 @@ class RabbitMQService
             ['delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT]
         );
 
+        $this->channel->confirm_select();
         $this->channel->basic_publish(
             $message,
             $exchange,
             $routingKey
         );
+        $this->channel->wait_for_pending_acks(5);
     }
 
     public function close()

@@ -5,4 +5,4 @@ while ! nc -z db 3306; do
 done
 echo "✅ Banco de dados MySQL pronto!"
 echo "🚀 Iniciando Serviço de Usuários..."
-python user_service.py
+python bootstrap_demo.py && exec python -u user_service.py

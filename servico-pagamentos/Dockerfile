@@ -1,4 +1,4 @@
-FROM php:latest
+FROM php:8.4-cli
 
 # Dependências do sistema
 RUN apt-get update && apt-get install -y \
@@ -15,12 +15,14 @@ RUN apt-get update && apt-get install -y \
     bcmath
 
 # Composer
-COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www
 
 COPY . .
 
-RUN composer install --no-interaction
+RUN touch .env && composer install --no-interaction --prefer-dist
+
+CMD ["sh", "/var/www/start.sh"]
 
 EXPOSE 8000

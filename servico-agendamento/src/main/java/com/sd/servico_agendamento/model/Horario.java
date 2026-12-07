@@ -6,7 +6,7 @@ import lombok.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "horarios")
+@Table(name = "horarios", uniqueConstraints = @UniqueConstraint(columnNames = {"veterinario_id", "data_hora"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -18,11 +18,11 @@ public class Horario {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "medico_id", nullable = false)
-    private Long medicoId;
+    @Column(name = "veterinario_id", nullable = false)
+    private Long veterinarioId;
 
-    @Column(name = "especialidade", nullable = false)
-    private String especialidade;
+    @Column(name = "servico", nullable = false)
+    private String servico;
 
     @Column(name = "data_hora", nullable = false)
     private LocalDateTime dataHora;
@@ -31,6 +31,4 @@ public class Horario {
     @Column(name = "disponivel", nullable = false)
     private boolean disponivel = true;
 
-    @OneToOne(mappedBy = "horario")
-    private Consulta consulta;
 }

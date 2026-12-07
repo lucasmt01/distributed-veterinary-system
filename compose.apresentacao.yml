@@ -1,0 +1,10 @@
+# SMTP local obrigatório para demonstração, mesmo se houver variáveis no host.
+services:
+  notificacoes:
+    environment:
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: 1025
+      EMAIL_SECURE: "false"
+      EMAIL_USER: ""
+      EMAIL_PASS: ""
+      EMAIL_FROM: "Clínica Viva <clinica@example.test>"

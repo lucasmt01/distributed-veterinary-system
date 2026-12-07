@@ -15,6 +15,7 @@ COPY models.py .
 COPY database.py .
 COPY user_service.py .
 COPY rabbitmq_publisher.py .
+COPY bootstrap_demo.py .
 
 # Copiar script de inicialização
 COPY start-service.sh /app/start-service.sh

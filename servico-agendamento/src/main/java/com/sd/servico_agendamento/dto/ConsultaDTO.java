@@ -7,9 +7,9 @@ import lombok.Data;
 @Builder
 public class ConsultaDTO {
     private Long id;
-    private Long pacienteId;
-    private Long medicoId;
-    private String especialidade;
+    private Long tutorId;
+    private Long veterinarioId;
+    private String servico;
     private String dataHora;
     private String status;
     private String mensagem;

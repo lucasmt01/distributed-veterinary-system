@@ -19,7 +19,7 @@ class Colors:
 def print_header(title):
     """Imprime o cabeçalho do script"""
     print(f"\n{Colors.CYAN}{Colors.BOLD}{'='*80}")
-    print(f"🏥 {title} - Consulta Médica SD")
+    print(f"🐾 {title} - Consultas Veterinárias SD")
     print(f"{'='*80}{Colors.END}\n")
 
 def print_success(message):

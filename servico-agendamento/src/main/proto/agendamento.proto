@@ -12,35 +12,45 @@ service AgendamentoService {
   rpc ListarHorariosDisponiveis(ListarHorariosRequest) returns (ListarHorariosResponse);
   rpc CancelarConsulta(CancelarConsultaRequest) returns (ConsultaResponse);
   rpc AtualizarStatusConsulta(AtualizarStatusRequest) returns (ConsultaResponse);
+  rpc ListarConsultas(ListarConsultasRequest) returns (ListarConsultasResponse);
+  rpc ListarCatalogo(ListarConsultasRequest) returns (CatalogoResponse);
+  rpc PublicarHorario(PublicarHorarioRequest) returns (Horario);
 }
 
 message ConsultaResponse {
   int64 id = 1;
-  int64 paciente_id = 2;
-  int64 medico_id = 3;
-  string especialidade = 4;
+  int64 tutor_id = 2;
+  int64 veterinario_id = 3;
+  string servico = 4;
   string data_hora = 5;
   string status = 6;
   string mensagem = 7;
+  int64 animal_id = 8;
+  int64 pagamento_id = 9;
+  string pagamento_status = 10;
 }
 
 message AgendarConsultaRequest {
-  int64 paciente_id = 1;
-  int64 medico_id = 2;
-  string especialidade = 3;
+  int64 tutor_id = 1;
+  int64 veterinario_id = 2;
+  string servico = 3;
   string data_hora = 4;
-  string paciente_email = 5;
-  string medico_email = 6;
+  string tutor_email = 5;
+  string veterinario_email = 6;
+  int64 animal_id = 7;
+  string token = 8;
 }
 
 message ConsultarStatusRequest {
   int64 consulta_id = 1;
+  string token = 2;
 }
 
 message ListarHorariosRequest {
-  int64 medico_id = 1;
-  string especialidade = 2;
+  int64 veterinario_id = 1;
+  string servico = 2;
   string data = 3;
+  string token = 4;
 }
 
 message ListarHorariosResponse {
@@ -49,16 +59,28 @@ message ListarHorariosResponse {
 
 message Horario {
   int64 id = 1;
-  int64 medico_id = 2;
+  int64 veterinario_id = 2;
   string data_hora = 3;
   bool disponivel = 4;
 }
 
 message CancelarConsultaRequest {
   int64 consulta_id = 1;
+  string token = 2;
 }
 
 message AtualizarStatusRequest {
   int64 consulta_id = 1;
   string novo_status = 2;
+  string service_token = 3;
+}
+
+message ListarConsultasRequest { string token = 1; }
+message ListarConsultasResponse { repeated ConsultaResponse consultas = 1; }
+message CatalogoResponse { string json = 1; }
+message PublicarHorarioRequest {
+  int64 veterinario_id = 1;
+  string servico = 2;
+  string data_hora = 3;
+  string token = 4;
 }

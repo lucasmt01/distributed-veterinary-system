@@ -1,176 +1,65 @@
 const amqp = require('amqplib');
 const config = require('./config');
 const emailService = require('./emailService');
+const QUEUE = 'notificacoes.veterinaria';
 
-/**
- * Classe responsável pela comunicação com o RabbitMQ, lidando com filas e tópicos.
- */
 class RabbitMQService {
-    constructor() {
-        this.connection = null;
-        this.channel = null;
-        this.isConnected = false;
-    }
-
-    /**
-     * Estabelece a conexão inicial com o RabbitMQ e configura o ambiente de mensagens.
-     */
-    async connect() {
+  constructor() { this.isConnected = false; this.stopping = false; this.timer = null; }
+  async connect() {
+    if (this.stopping) return;
+    try {
+      this.connection = await amqp.connect(config.rabbitmq.url + '?heartbeat=10');
+      this.connection.on('error', error => console.error('Erro AMQP:', error.message));
+      this.connection.on('close', () => { this.isConnected = false; this.reconnect(); });
+      const channel = await this.connection.createConfirmChannel();
+      this.channel = channel;
+      channel.on('error', error => console.error('Erro de canal:', error.message));
+      await channel.assertExchange(config.rabbitmq.exchange, 'topic', { durable: true });
+      await channel.assertExchange('notificacoes.dead', 'fanout', { durable: true });
+      await channel.assertQueue(QUEUE + '.dead', { durable: true });
+      await channel.bindQueue(QUEUE + '.dead', 'notificacoes.dead', '');
+      await channel.assertQueue(QUEUE, { durable: true, arguments: { 'x-dead-letter-exchange': 'notificacoes.dead' } });
+      await channel.bindQueue(QUEUE, config.rabbitmq.exchange, config.rabbitmq.topic);
+      await channel.assertQueue(QUEUE + '.retry', { durable: true, arguments: {
+        'x-message-ttl': 5000, 'x-dead-letter-exchange': config.rabbitmq.exchange,
+        'x-dead-letter-routing-key': config.rabbitmq.topic
+      } });
+      await channel.prefetch(1);
+      await channel.consume(QUEUE, async msg => {
+        if (!msg) return;
         try {
-            console.log(`🔌 Iniciando conexão com o RabbitMQ em ${config.rabbitmq.url}...`);
-
-            // 1. Criar a conexão física com o servidor RabbitMQ
-            this.connection = await amqp.connect(config.rabbitmq.url);
-
-            // 2. Criar um canal virtual dentro da conexão
-            this.channel = await this.connection.createChannel();
-
-            // 3. Garantir a existência da Exchange
-            await this.channel.assertExchange(
-                config.rabbitmq.exchange,
-                config.rabbitmq.exchangeType,
-                { durable: true }
-            );
-
-            // 4. Criar fila exclusiva
-            const queue = await this.channel.assertQueue('', { exclusive: true });
-
-            // 5. Vincular fila à exchange
-            await this.channel.bindQueue(
-                queue.queue,
-                config.rabbitmq.exchange,
-                config.rabbitmq.topic
-            );
-
-            console.log(`✅ Conexão estabelecida com o RabbitMQ.`);
-            console.log(`📡 Escutando no tópico: ${config.rabbitmq.topic}`);
-
-            this.isConnected = true;
-
-            // 6. Iniciar consumo
-            await this.startConsuming(queue.queue);
-
-            // Eventos para tratar quedas de conexão de forma resiliente
-            this.connection.on('close', () => {
-                console.warn('⚠️  Conexão com o RabbitMQ encerrada.');
-                this.isConnected = false;
-                this.reconnect();
-            });
-
-            this.connection.on('error', (err) => {
-                console.error('❌ Erro na conexão com o RabbitMQ:', err.message);
-                this.isConnected = false;
-            });
-
+          let data;
+          try { data = JSON.parse(msg.content.toString()); } catch { throw new TypeError('JSON inválido'); }
+          if (!data || typeof data.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) ||
+              typeof data.assunto !== 'string' || typeof data.mensagem !== 'string') throw new TypeError('Contrato inválido');
+          const result = await emailService.sendEmail(data.email, data.assunto, data.mensagem);
+          if (!result.success) throw new Error(result.error);
+          channel.ack(msg);
+          console.log('Notificação entregue:', data.assunto);
         } catch (error) {
-            console.error('❌ Falha ao conectar ao RabbitMQ:', error.message);
-            this.isConnected = false;
-            await this.reconnect();
+          const retries = Number(msg.properties.headers?.retries || 0);
+          console.error('Falha de notificação:', error.message, 'tentativas:', retries);
+          if (error instanceof TypeError || retries >= 5) channel.nack(msg, false, false);
+          else {
+            try {
+              channel.sendToQueue(QUEUE + '.retry', msg.content, { persistent: true, contentType: 'application/json', headers: { retries: retries + 1 } });
+              await channel.waitForConfirms();
+              channel.ack(msg);
+            } catch { try { await this.connection.close(); } catch {} }
+          }
         }
-    }
-
-    /**
-     * Inicia a captura de mensagens da fila e define como processá-las.
-     * @param {string} queueName - Nome da fila a ser monitorada
-     */
-    async startConsuming(queueName) {
-        try {
-            console.log(`👂 Iniciando consumo de mensagens na fila: ${queueName}`);
-
-            // Inicia o consumo no canal
-            await this.channel.consume(queueName, async (msg) => {
-                if (msg !== null) {
-                    try {
-                        const content = msg.content.toString();
-                        console.log(`\n📨 Mensagem recebida no tópico ${config.rabbitmq.topic}:`);
-                        console.log(content);
-
-                        const notification = JSON.parse(content);
-                        await this.processNotification(notification);
-
-                        this.channel.ack(msg);
-                        console.log('✅ Mensagem processada com sucesso.\n');
-
-                    } catch (error) {
-                        console.error('❌ Erro ao processar mensagem recebida:', error.message);
-                        this.channel.nack(msg, false, false);
-                    }
-                }
-            }, {
-                noAck: false
-            });
-
-        } catch (error) {
-            console.error('❌ Falha ao iniciar o consumo de mensagens:', error.message);
-        }
-    }
-
-    /**
-     * Contém a lógica de negócio para interpretar a notificação e disparar o e-mail.
-     * @param {Object} notification - Objeto contendo dados do e-mail
-     */
-    async processNotification(notification) {
-        try {
-            if (!notification.email) {
-                throw new Error('Campo "email" do destinatário ausente.');
-            }
-
-            if (!notification.subject && !notification.assunto) {
-                throw new Error('Campo de "assunto" ausente.');
-            }
-
-            if (!notification.message && !notification.mensagem) {
-                throw new Error('Campo de "mensagem" ausente.');
-            }
-
-            // Suporta propriedades tanto em inglês quanto em português (flexibilidade)
-            const email = notification.email;
-            const subject = notification.subject || notification.assunto;
-            const message = notification.message || notification.mensagem;
-
-            console.log(`📧 Processando envio de e-mail para: ${email}`);
-            console.log(`📋 Assunto: ${subject}`);
-
-            const result = await emailService.sendEmail(email, subject, message);
-
-            if (result.success) {
-                console.log(`✅ Notificação enviada com sucesso para ${email}.`);
-            } else {
-                console.error(`❌ Falha no envio da notificação: ${result.error}`);
-            }
-
-        } catch (error) {
-            console.error('❌ Erro no processamento da notificação:', error.message);
-            throw error;
-        }
-    }
-
-    /**
-     * Gerencia a tentativa de reconexão após um intervalo de 5 segundos.
-     */
-    async reconnect() {
-        console.log('🔄 Tentando reconexão em 5 segundos...');
-        setTimeout(() => {
-            this.connect();
-        }, 5000);
-    }
-
-    /**
-     * Fecha as conexões e canais de forma segura durante o encerramento do app.
-     */
-    async close() {
-        try {
-            if (this.channel) {
-                await this.channel.close();
-            }
-            if (this.connection) {
-                await this.connection.close();
-            }
-            console.log('👋 Conexões com o RabbitMQ encerradas corretamente.');
-        } catch (error) {
-            console.error('❌ Erro ao encerrar conexões:', error.message);
-        }
-    }
+      });
+      this.isConnected = true;
+      console.log('Consumidor AMQP pronto:', QUEUE);
+    } catch (error) { console.error('AMQP indisponível:', error.message); this.reconnect(); }
+  }
+  reconnect() {
+    if (this.stopping || this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; this.connect(); }, 5000);
+  }
+  async close() {
+    this.stopping = true; clearTimeout(this.timer);
+    try { await this.channel?.close(); await this.connection?.close(); } catch {}
+  }
 }
-
 module.exports = new RabbitMQService();
