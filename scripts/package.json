@@ -1,6 +1,0 @@
-{
-  "name": "clinica-viva-browser-tests",
-  "private": true,
-  "scripts": {"test:ui": "node test_ui.cjs", "test:audit-ui": "node audit_ui.cjs"},
-  "devDependencies": {"playwright": "1.56.1"}
-}

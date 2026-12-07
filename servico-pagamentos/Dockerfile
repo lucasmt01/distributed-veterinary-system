@@ -23,6 +23,6 @@ COPY . .
 
 RUN touch .env && composer install --no-interaction --prefer-dist
 
-CMD ["sh", "/var/www/start.sh"]
+CMD ["sh", "-c", "set -eu; php artisan migrate --force; php artisan notifications:work & exec php artisan serve --host=0.0.0.0 --port=8000 --no-reload"]
 
 EXPOSE 8000

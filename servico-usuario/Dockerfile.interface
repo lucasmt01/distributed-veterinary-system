@@ -15,12 +15,7 @@ COPY user_interface.py .
 COPY templates ./templates
 COPY static ./static
 
-# Copiar script de inicialização
-COPY start-interface.sh /app/start-interface.sh
-RUN sed -i 's/\r$//' /app/start-interface.sh
-RUN chmod +x /app/start-interface.sh
-
 # Expor porta da interface REST
 EXPOSE 5000
 
-CMD ["/app/start-interface.sh"]
+CMD ["sh", "-c", "until nc -z \"${USER_SERVICE_HOST:-usuario-service}\" 5001; do sleep 1; done; exec python user_interface.py"]

@@ -1,3 +1,0 @@
-name: veterinaria
-include:
-  - ../docker-compose.yml

@@ -1,0 +1,28 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: app-scripts-seed
+  namespace: veterinaria
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: app-scripts-seed
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: app-scripts
+          image: veterinaria-app-scripts:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "init_system.py"]
+          env:
+            - name: DB_NAME
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_DATABASE } }
+            - name: DB_USER
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: MYSQL_PASSWORD } }
+          envFrom:
+            - configMapRef: { name: veterinaria-config }
+            - secretRef: { name: veterinaria-secrets }

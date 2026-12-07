@@ -17,12 +17,7 @@ COPY user_service.py .
 COPY rabbitmq_publisher.py .
 COPY bootstrap_demo.py .
 
-# Copiar script de inicialização
-COPY start-service.sh /app/start-service.sh
-RUN sed -i 's/\r$//' /app/start-service.sh
-RUN chmod +x /app/start-service.sh
-
 # Expor porta do serviço
 EXPOSE 5001
 
-CMD ["/app/start-service.sh"]
+CMD ["sh", "-c", "until nc -z \"${DB_HOST:-db}\" 3306; do sleep 1; done; python bootstrap_demo.py && exec python -u user_service.py"]

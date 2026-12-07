@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: veterinaria-config
+  namespace: veterinaria
+data:
+  TZ: "America/Fortaleza"
+  MYSQL_DATABASE: "clinica_veterinaria"
+  MYSQL_USER: "veterinaria"
+  DB_HOST: "db"
+  DB_PORT: "3306"
+  DB_CONNECTION: "mysql"
+  RABBITMQ_HOST: "rabbitmq"
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_VHOST: "/"
+  RABBITMQ_USER: "admin"
+  RABBITMQ_TOPIC: "sd/notificacoes"
+  EMAIL_HOST: "mailpit"
+  EMAIL_PORT: "1025"
+  EMAIL_SECURE: "false"
+  EMAIL_USER: ""
+  EMAIL_PASS: ""
+  EMAIL_FROM: "Clínica Veterinária <clinica@example.test>"
+  SEED_DEMO: "true"
+  USER_SERVICE_HOST: "usuario-service"
+  USER_SERVICE_PORT: "5001"
+  USUARIOS_URL: "http://usuario-interface:5000"
+  AGENDAMENTO_URL: "http://agendamento-interface:8080"
+  PAGAMENTOS_URL: "http://pagamentos:8000"
+  SERVICE_USUARIOS_URL: "http://usuario-interface:5000"
+  SERVICE_PAGAMENTOS_URL: "http://pagamentos:8000/api/payloads"
+  GRPC_TARGET: "agendamento:9090"
+  API_USUARIOS: "http://usuario-interface:5000"
+  API_AGENDAMENTO: "http://agendamento-interface:8080"
+  API_PAGAMENTOS: "http://pagamentos:8000"
+  MAILPIT_URL: "http://mailpit:8025"
+  JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m -Duser.timezone=America/Fortaleza"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: veterinaria-secrets
+  namespace: veterinaria
+type: Opaque
+stringData:
+  MYSQL_ROOT_PASSWORD: "root_demo_123"
+  MYSQL_PASSWORD: "veterinaria_demo_123"
+  RABBITMQ_PASSWORD: "rabbit_demo_123"
+  RABBITMQ_URL: "amqp://admin:rabbit_demo_123@rabbitmq:5672"
+  JWT_SECRET: "jwt_local_demo_trocar_1234567890123456789"
+  INTERNAL_SERVICE_TOKEN: "servico_local_demo_trocar_123456789"
+  APP_KEY: "base64:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
+  DEMO_PASSWORD: "DemoVet123!"
