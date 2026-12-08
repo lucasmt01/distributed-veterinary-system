@@ -1,0 +1,25 @@
+# Suíte de integração (scripts/test_veterinary.py) rodando dentro do cluster.
+# kubectl -n veterinaria delete job app-scripts-test --ignore-not-found
+# kubectl apply -f k8s/05-test-job.yaml
+# kubectl -n veterinaria logs -f job/app-scripts-test
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: app-scripts-test
+  namespace: veterinaria
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: app-scripts-test
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app-scripts
+          image: veterinaria-app-scripts:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "test_veterinary.py"]
+          envFrom:
+            - configMapRef: { name: veterinaria-config }
+            - secretRef: { name: veterinaria-secrets }

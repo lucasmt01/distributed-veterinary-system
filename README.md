@@ -183,8 +183,10 @@ python scripts/veterinaria.py
 # Testes unitários do Laravel dentro do pod de pagamentos
 kubectl -n veterinaria exec deploy/pagamentos -- php artisan test
 
-# Suíte de integração rodando em um pod temporário no cluster
-kubectl -n veterinaria run test-runner --rm -it --restart=Never --image=veterinaria-app-scripts:latest --image-pull-policy=IfNotPresent --env-from=configmap/veterinaria-config --env-from=secret/veterinaria-secrets -- python test_veterinary.py
+# Suíte de integração (21 testes) rodando como Job dentro do cluster
+kubectl -n veterinaria delete job app-scripts-test --ignore-not-found
+kubectl apply -f k8s/05-test-job.yaml
+kubectl -n veterinaria logs -f job/app-scripts-test
 ```
 
 A suíte de integração usa contas únicas `@example.test`, verifica contratos reais, autorização, concorrência, pagamento, cancelamento, e-mail e DLQ. Não utiliza mocks.
