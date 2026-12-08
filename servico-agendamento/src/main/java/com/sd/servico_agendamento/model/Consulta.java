@@ -43,6 +43,24 @@ public class Consulta {
     @Column(nullable = false)
     private StatusConsulta status;
 
+    // Cópia (snapshot) dos dados de outros serviços no momento do agendamento.
+    // Assim as notificações não precisam ler tabelas de usuários/animais.
+    @Column(name = "tutor_nome")
+    private String tutorNome;
+
+    @Column(name = "animal_nome")
+    private String animalNome;
+
+    @Column(name = "veterinario_nome")
+    private String veterinarioNome;
+
+    // Visão local do pagamento, atualizada pelas respostas/chamadas do serviço de pagamentos.
+    @Column(name = "pagamento_id")
+    private Long pagamentoId;
+
+    @Column(name = "pagamento_status")
+    private String pagamentoStatus;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

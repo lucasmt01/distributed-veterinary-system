@@ -27,14 +27,13 @@ flowchart LR
     U -->|HTTP REST| G
     U -->|HTTP REST: proxy web| P
     G -->|gRPC / protobuf / HTTP2| A[Java 9090: vagas e consultas]
-    A -->|HTTP REST: validar JWT em users/verify-token| U
+    A -->|HTTP REST interno: dados de tutor, animal e veterinário| U
     C -->|HTTP REST| P[Laravel 8000: pagamentos simulados]
-    P -->|HTTP REST: validar JWT em users/verify-token| U
     A -->|HTTP REST| P
     P -->|HTTP callback via gateway gRPC| G
-    US -->|SQL| DB[(MySQL 3306: clinica_veterinaria)]
-    A -->|SQL| DB
-    P -->|SQL| DB
+    US -->|SQL| DBU[(MySQL: vet_usuarios)]
+    A -->|SQL| DBA[(MySQL: vet_agendamento)]
+    P -->|SQL| DBP[(MySQL: vet_pagamentos)]
     US -->|AMQP| R[RabbitMQ 5672: filas duráveis e retry]
     A -->|AMQP| R
     P -->|AMQP| R
@@ -44,10 +43,24 @@ flowchart LR
     S[Job Python: seed e testes] -->|HTTP REST| U
     S -->|HTTP REST| G
     S -->|HTTP REST| P
-    S -->|SQL: vagas do seed e verificações| DB
 ```
 
-O gRPC principal atravessa pods e linguagens **Python → Java**. O Java valida o JWT por HTTP na API de usuários, que consulta o serviço TCP; pagamentos também utiliza essa API para autorizar o acesso do tutor. O gateway REST Java original foi preservado internamente; a entrada pública de agendamento é o gateway Python. TCP (`5001`) e gRPC (`9090`) ficam disponíveis somente na rede interna do cluster Kubernetes. RabbitMQ é o broker implementado. Detalhes, mensagens, tabelas e consistência: [arquitetura.md](docs/arquitetura.md).
+O gRPC principal atravessa pods e linguagens **Python → Java**. O JWT é assinado com RS256 pelo serviço de usuários e validado localmente (chave pública) pelo Java e pelo Laravel. O gateway REST Java original foi preservado internamente; a entrada pública de agendamento é o gateway Python. TCP (`5001`) e gRPC (`9090`) ficam disponíveis somente na rede interna do cluster Kubernetes. RabbitMQ é o broker implementado. Detalhes, mensagens, tabelas e consistência: [arquitetura.md](docs/arquitetura.md).
+
+### Decisões de sistema distribuído
+
+| Problema | Solução adotada |
+|---|---|
+| Serviços lendo tabelas uns dos outros | **Um banco por serviço** com usuário MySQL próprio. O agendamento obtém tutor/animal/veterinário pela API interna de usuários (`/internal/*`, protegida por `X-Service-Token`) e guarda uma cópia (snapshot) na consulta; o pagamento recebe o contexto da consulta no `POST /payloads`. |
+| Uma tarefa com erro travava o outbox inteiro | Outbox com **status** (`PENDING`/`PROCESSING`/`DONE`/`FAILED`), **limite de tentativas com backoff exponencial**, erro permanente (4xx) vai direto para `FAILED`, e a ordem é mantida **só entre tarefas da mesma consulta**. |
+| Workers duplicando trabalho com várias réplicas | Reserva com `SELECT ... FOR UPDATE SKIP LOCKED` + **lease** (`locked_until`): cada tarefa é processada por uma réplica; se ela morrer, o lease expira e outra assume. Agendamento, usuários e `pagamentos-worker` rodam com 2 réplicas. |
+| HTTP dentro de transação no pagamento | **Saga**: o `pay()` grava "pago" + evento `confirm_appointment` numa transação local, depois tenta confirmar a consulta; se o agendamento estiver fora, o worker repete; se recusar (consulta cancelada), a **compensação** estorna o pagamento. |
+| Serviço de usuários como ponto único de falha | **JWT RS256 validado localmente** (chave pública) no agendamento e nos pagamentos. Trade-off: desativar um usuário só vale nesses serviços quando o token expira (`JWT_TTL_HOURS`, 2h). |
+| Worker do Laravel escondido no container da API | Deployment próprio `pagamentos-worker` com **liveness probe por heartbeat** e conexão AMQP reaproveitada. |
+| Thread por conexão no servidor TCP | **Pool limitado** (`SOCKET_MAX_WORKERS`, 32) com resposta 503 em sobrecarga, `listen(128)` e **conexões persistentes** reaproveitadas pelo gateway Flask. |
+| Sem rastreabilidade | **`X-Request-ID`** gerado no navegador e propagado HTTP → TCP → gRPC (metadata) → HTTP → AMQP (header) → e-mail (cabeçalho visível no Mailpit). Todos os logs mostram `rid=...`. |
+
+Para seguir uma requisição: `kubectl -n veterinaria logs -l app=agendamento --prefix | Select-String <rid>` (o id aparece também nas mensagens de erro da interface).
 
 ## Executar com Kubernetes (Windows / PowerShell 5.1)
 
@@ -109,7 +122,7 @@ Com `.\expor-k8s.ps1` ativo, os serviços ficam disponíveis localmente nas port
 | `mailpit:1025` | SMTP interno |
 | `db:3306` | MySQL interno (ClusterIP) |
 
-As configurações e credenciais de demonstração ficam centralizadas em [k8s/01-config.yaml](k8s/01-config.yaml) (`ConfigMap` `veterinaria-config` e `Secret` `veterinaria-secrets`). O banco padrão é `clinica_veterinaria`. A persistência usa `PersistentVolumeClaim`s (`mysql-pvc`, `rabbitmq-pvc`, `mailpit-pvc`). Para manter os dados entre reinicializações de pods, não remova o namespace `veterinaria`.
+As configurações e credenciais de demonstração ficam centralizadas em [k8s/01-config.yaml](k8s/01-config.yaml) (`ConfigMap` `veterinaria-config` e `Secret` `veterinaria-secrets`). Cada serviço tem o próprio banco (`vet_usuarios`, `vet_agendamento`, `vet_pagamentos`) e o próprio usuário MySQL, criados pelo Job `db-bootstrap`. As chaves RSA do JWT são geradas pelo `iniciar-k8s.ps1` e ficam só no cluster (Secret `veterinaria-jwt`). A persistência usa `PersistentVolumeClaim`s (`mysql-pvc`, `rabbitmq-pvc`, `mailpit-pvc`). Para manter os dados entre reinicializações de pods, não remova o namespace `veterinaria`.
 
 SMTP externo: ajuste `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASS` e `EMAIL_FROM` em [k8s/01-config.yaml](k8s/01-config.yaml), reaplique com `kubectl apply -f k8s/01-config.yaml` e reinicie `notificacoes` (`kubectl -n veterinaria rollout restart deployment/notificacoes`). Deixe `EMAIL_USER`/`EMAIL_PASS` vazios para usar o Mailpit.
 
@@ -127,7 +140,7 @@ Senha de todas as contas de demonstração: **`DemoVet123!`**, salvo configuraç
 
 Serviços: consulta clínica geral (R$ 150), vacinação (R$ 80), consulta dermatológica (R$ 180), avaliação odontológica (R$ 160), retorno (R$ 60). São preços fictícios; cada vaga tem um serviço definido. Os pagamentos levam alguns segundos para aparecer, porque a integração é recuperável e executada após o commit.
 
-RabbitMQ: usuário `admin`, senha `rabbit_demo_123` no exemplo. MySQL: usuário `veterinaria`, senha `veterinaria_demo_123`. Use os valores do seu `.env` se diferentes.
+RabbitMQ: usuário `admin`, senha `rabbit_demo_123` no exemplo. MySQL: um usuário por serviço (`svc_usuarios`, `svc_agendamento`, `svc_pagamentos`), senhas em `k8s/01-config.yaml`. Use os valores do seu `.env` se diferentes.
 
 ## Testes e cliente
 

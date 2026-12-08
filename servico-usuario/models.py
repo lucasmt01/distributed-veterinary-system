@@ -73,3 +73,7 @@ class UserNotification(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     body = Column(Text, nullable=False)
     processed = Column(Integer, default=0, nullable=False)
+    request_id = Column(String(64))
+    attempts = Column(Integer, default=0, nullable=False)
+    # Lease: réplica que reservou o evento; expira se ela morrer no meio do envio.
+    locked_until = Column(DateTime)

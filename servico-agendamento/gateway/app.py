@@ -1,16 +1,47 @@
 """Gateway HTTP Python → servidor gRPC Java. Sem acesso direto ao banco."""
 import json
 import os
+import re
+import uuid
 import grpc
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, g
 from werkzeug.exceptions import HTTPException
 import agendamento_pb2 as pb
 import agendamento_pb2_grpc as rpc
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 1048576
-channel = grpc.insecure_channel(os.getenv('GRPC_TARGET', 'agendamento:9090'))
-client = rpc.AgendamentoServiceStub(channel)
+# round_robin + DNS do headless service: distribui chamadas entre as réplicas do gRPC
+channel = grpc.insecure_channel(os.getenv('GRPC_TARGET', 'dns:///agendamento:9090'),
+                                options=[('grpc.lb_policy_name', 'round_robin')])
+_stub = rpc.AgendamentoServiceStub(channel)
+SAFE_ID = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
+
+
+class _Client:
+    """Envolve o stub gRPC acrescentando o metadata x-request-id em toda chamada."""
+    def __getattr__(self, name):
+        method = getattr(_stub, name)
+        def call(request_message, **kwargs):
+            return method(request_message, metadata=[('x-request-id', g.request_id)], **kwargs)
+        return call
+
+
+client = _Client()
+
+
+@app.before_request
+def assign_request_id():
+    header = request.headers.get('X-Request-ID', '')
+    g.request_id = header if SAFE_ID.match(header) else uuid.uuid4().hex[:16]
+
+
+@app.after_request
+def expose_request_id(response):
+    response.headers['X-Request-ID'] = g.get('request_id', '')
+    if request.path != '/health':
+        print(f'[rid={g.get("request_id")}] {request.method} {request.path} -> {response.status_code}', flush=True)
+    return response
 
 
 @app.get('/')

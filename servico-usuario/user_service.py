@@ -6,7 +6,9 @@ import socket
 import json
 import threading
 import bcrypt
-from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+import hmac
 import jwt
 import os
 import re
@@ -16,20 +18,28 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from database import get_db, init_db, close_db
 from rabbitmq_publisher import publisher
+from request_context import REQUEST_ID, clean_request_id, log
 
 # Configurações
 HOST = '0.0.0.0'
 PORT = 5001
-SECRET_KEY = os.environ['JWT_SECRET']
+# RS256: só este serviço tem a chave privada (assina); os demais validam o token
+# localmente com a chave pública, sem depender do serviço de usuários a cada requisição.
+PRIVATE_KEY = os.environ['JWT_PRIVATE_KEY']
+PUBLIC_KEY = os.environ['JWT_PUBLIC_KEY']
+JWT_ISSUER = 'servico-usuario'
+TOKEN_TTL = timedelta(hours=int(os.getenv('JWT_TTL_HOURS', '2')))
+INTERNAL_TOKEN = os.environ['INTERNAL_SERVICE_TOKEN']
+# Concorrência limitada: no máximo MAX_WORKERS conexões atendidas ao mesmo tempo.
+MAX_WORKERS = int(os.getenv('SOCKET_MAX_WORKERS', '32'))
+IDLE_TIMEOUT = 30  # segundos que uma conexão persistente pode ficar ociosa
 
 class UserService:
     """Serviço de gerenciamento de usuários"""
-    
+
     def __init__(self):
-        self.secret_key = SECRET_KEY
-        # Conectar ao RabbitMQ
+        # Worker do outbox de notificações (seguro com várias réplicas: SKIP LOCKED)
         publisher.start()
-        # Uma conexão por publicação: Pika BlockingConnection não é thread-safe.
     
     def hash_password(self, password):
         """Gera hash da senha"""
@@ -46,19 +56,24 @@ class UserService:
             if field in data and data[field] is not None and (not isinstance(data[field], str) or len(data[field]) > limit):
                 raise ValueError(f'Campo inválido: {field}')
     
-    def generate_token(self, user_id, role):
-        """Gera token JWT"""
+    def generate_token(self, user):
+        """Gera token JWT assinado com RS256 (claims suficientes para validação local)"""
+        now = datetime.now(timezone.utc)
         payload = {
-            'user_id': user_id,
-            'role': role,
-            'exp': datetime.utcnow() + timedelta(hours=24)
+            'iss': JWT_ISSUER,
+            'user_id': user.id,
+            'role': user.role.value,
+            'email': user.email,
+            'name': user.name,
+            'iat': now,
+            'exp': now + TOKEN_TTL
         }
-        return jwt.encode(payload, self.secret_key, algorithm='HS256')
-    
+        return jwt.encode(payload, PRIVATE_KEY, algorithm='RS256')
+
     def verify_token(self, token):
-        """Verifica token JWT"""
+        """Verifica token JWT; aqui também confere no banco se o usuário segue ativo"""
         try:
-            payload = jwt.decode(token, self.secret_key, algorithms=['HS256'])
+            payload = jwt.decode(token, PUBLIC_KEY, algorithms=['RS256'], issuer=JWT_ISSUER)
             db = get_db()
             try:
                 user = db.get(User, payload['user_id'])
@@ -150,7 +165,7 @@ class UserService:
             if not self.verify_password(data.get('password'), user.password_hash):
                 return {'success': False, 'message': 'Credenciais inválidas'}
             
-            token = self.generate_token(user.id, user.role.value)
+            token = self.generate_token(user)
             
             return {
                 'success': True,
@@ -362,6 +377,36 @@ class UserService:
         finally:
             db.close()
 
+    @staticmethod
+    def _public_user(user):
+        if not user:
+            return None
+        return {'id': user.id, 'name': user.name, 'email': user.email, 'role': user.role.name,
+                'active': bool(user.active), 'specialty': user.specialty, 'crmv': user.crm}
+
+    def handle_internal(self, action, data):
+        """API serviço-a-serviço: os outros serviços consultam dados de usuários por aqui,
+        nunca lendo as tabelas deste serviço diretamente."""
+        db = get_db()
+        try:
+            if action == 'internal_get_user':
+                return {'success': True, 'user': self._public_user(db.get(User, int(data.get('user_id', 0))))}
+            if action == 'internal_booking_context':
+                animal = db.get(Animal, int(data.get('animal_id', 0)))
+                return {'success': True,
+                        'tutor': self._public_user(db.get(User, int(data.get('tutor_id', 0)))),
+                        'veterinario': self._public_user(db.get(User, int(data.get('veterinario_id', 0)))),
+                        'animal': {'id': animal.id, 'name': animal.name, 'tutor_id': animal.tutor_id} if animal else None}
+            if action == 'internal_list_doctors':
+                doctors = db.query(User).filter(User.role == UserRole.DOCTOR, User.active == 1).order_by(User.name).all()
+                return {'success': True, 'veterinarios': [
+                    {'id': d.id, 'name': d.name, 'specialty': d.specialty, 'crmv': d.crm} for d in doctors]}
+            return {'success': False, 'message': 'Ação interna não reconhecida', 'code': 404}
+        except (TypeError, ValueError):
+            return {'success': False, 'message': 'Dados inválidos', 'code': 400}
+        finally:
+            db.close()
+
     def handle_request(self, request_data):
         """Processa requisição recebida"""
         if not isinstance(request_data, dict):
@@ -370,6 +415,10 @@ class UserService:
         data = request_data.get('data', {})
         if not isinstance(data, dict):
             return {'success': False, 'message': 'Dados inválidos', 'code': 400}
+        if isinstance(action, str) and action.startswith('internal_'):
+            if not hmac.compare_digest(str(request_data.get('service_token', '')), INTERNAL_TOKEN):
+                return {'success': False, 'message': 'Credencial de serviço inválida', 'code': 403}
+            return self.handle_internal(action, data)
         if action == 'health':
             db = get_db()
             try:
@@ -424,80 +473,93 @@ class UserService:
         else:
             return {'success': False, 'message': 'Ação não reconhecida'}
 
-def handle_client(client_socket, address, service):
-    """Gerencia conexão com um cliente"""
-    print(f"Nova conexão de {address}")
+MAX_MESSAGE = 1048576
+
+
+def _error(exc):
+    invalid = isinstance(exc, (ValueError, TypeError, UnicodeError))
+    return {'success': False, 'message': 'Requisição inválida' if invalid else 'Serviço temporariamente indisponível',
+            'code': 400 if invalid else 503}
+
+
+def handle_client(client_socket, address, service, slots):
+    """Atende uma conexão persistente: várias requisições JSON (uma por linha) na mesma conexão.
+
+    A conexão fica aberta enquanto o cliente (gateway) a reutiliza; após IDLE_TIMEOUT
+    segundos sem requisições ela é fechada para liberar o worker.
+    """
     try:
-        client_socket.settimeout(10)
-        # Receber dados do cliente
-        data = b''
-        while True:
-            chunk = client_socket.recv(4096)
-            if not chunk:
-                break
-            data += chunk
-            if len(data) > 1048576:
-                raise ValueError('Mensagem excede o limite')
-            if b'\n' in data:
-                break
-        
-        if data:
-            # Decodificar mensagem
-            message = data.split(b'\n', 1)[0].decode('utf-8')
-            request_data = json.loads(message)
-            if not isinstance(request_data, dict):
-                raise ValueError('Envie um objeto JSON válido')
-            
-            print(f"Requisição recebida: {request_data.get('action')}")
-            
-            # Processar requisição
-            response = service.handle_request(request_data)
-            
-            # Enviar resposta
-            response_json = json.dumps(response) + '\n'
-            client_socket.sendall(response_json.encode('utf-8'))
-            print(f"Resposta enviada para {address}")
-    except Exception as e:
-        print(f"Falha TCP: {type(e).__name__}", flush=True)
-        invalid = isinstance(e, (ValueError, TypeError, UnicodeError))
-        error_response = json.dumps({'success': False, 'message': 'Requisição inválida' if invalid else 'Serviço temporariamente indisponível', 'code': 400 if invalid else 503}) + '\n'
-        try:
-            client_socket.sendall(error_response.encode('utf-8'))
-        except OSError:
-            pass
+        client_socket.settimeout(IDLE_TIMEOUT)
+        with client_socket.makefile('rb') as reader:
+            while True:
+                try:
+                    line = reader.readline(MAX_MESSAGE + 1)
+                except (socket.timeout, OSError):
+                    break  # ocioso ou conexão encerrada pelo cliente
+                if not line:
+                    break
+                token = REQUEST_ID.set('-')
+                try:
+                    if len(line) > MAX_MESSAGE or not line.endswith(b'\n'):
+                        raise ValueError('Mensagem excede o limite')
+                    request_data = json.loads(line.decode('utf-8'))
+                    if not isinstance(request_data, dict):
+                        raise ValueError('Envie um objeto JSON válido')
+                    REQUEST_ID.set(clean_request_id(request_data.get('request_id')))
+                    log(f"TCP {address[0]} ação={request_data.get('action')}")
+                    response = service.handle_request(request_data)
+                except Exception as exc:
+                    log(f'Falha TCP: {type(exc).__name__}')
+                    response = _error(exc)
+                finally:
+                    close_db()  # sessão SQLAlchemy é por thread; o worker é reutilizado
+                response['request_id'] = REQUEST_ID.get()
+                REQUEST_ID.reset(token)
+                client_socket.sendall((json.dumps(response) + '\n').encode('utf-8'))
+    except OSError:
+        pass
     finally:
         client_socket.close()
+        slots.release()
+
 
 def start_server():
-    """Inicia o servidor socket"""
+    """Inicia o servidor socket com um pool limitado de threads"""
     print("Inicializando banco de dados...")
     init_db()
-    
-    print(f"Iniciando Serviço de Usuários em {HOST}:{PORT}")
+
+    print(f"Iniciando Serviço de Usuários em {HOST}:{PORT} (máx. {MAX_WORKERS} conexões simultâneas)")
     service = UserService()
-    
+    pool = ThreadPoolExecutor(max_workers=MAX_WORKERS, thread_name_prefix='tcp')
+    # O semáforo impede enfileirar conexões além da capacidade do pool.
+    slots = threading.BoundedSemaphore(MAX_WORKERS)
+
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server_socket.bind((HOST, PORT))
-    server_socket.listen(5)
-    
-    print(f"Servidor rodando em {HOST}:{PORT}")
-    print("Aguardando conexões...")
-    
+    server_socket.listen(128)
+
+    print(f"Servidor rodando em {HOST}:{PORT}", flush=True)
+
     try:
         while True:
             client_socket, address = server_socket.accept()
-            client_thread = threading.Thread(
-                target=handle_client,
-                args=(client_socket, address, service)
-            )
-            client_thread.daemon = True
-            client_thread.start()
+            if not slots.acquire(timeout=5):
+                # Sobrecarga: responde 503 em vez de criar threads sem limite
+                try:
+                    client_socket.sendall((json.dumps({'success': False, 'code': 503,
+                        'message': 'Serviço de usuários sobrecarregado'}) + '\n').encode('utf-8'))
+                finally:
+                    client_socket.close()
+                continue
+            pool.submit(handle_client, client_socket, address, service, slots)
     except KeyboardInterrupt:
-        print("\nEncerrando servidor...")
+        print("Encerrando servidor...")
     finally:
         server_socket.close()
+        pool.shutdown(wait=False)
         close_db()
+
 
 if __name__ == '__main__':
     start_server()

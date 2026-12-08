@@ -35,20 +35,14 @@ spec:
           env:
             - name: TZ
               valueFrom: { configMapKeyRef: { name: veterinaria-config, key: TZ } }
-            - name: MYSQL_DATABASE
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_DATABASE } }
-            - name: MYSQL_USER
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_USER } }
             - name: MYSQL_ROOT_PASSWORD
               valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: MYSQL_ROOT_PASSWORD } }
-            - name: MYSQL_PASSWORD
-              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: MYSQL_PASSWORD } }
           volumeMounts:
             - name: mysql-data
               mountPath: /var/lib/mysql
           readinessProbe:
             exec:
-              command: ["sh", "-c", "mysql -h 127.0.0.1 -u\"$MYSQL_USER\" -p\"$MYSQL_PASSWORD\" \"$MYSQL_DATABASE\" -e 'SELECT 1' >/dev/null 2>&1"]
+              command: ["sh", "-c", "mysql -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" -e 'SELECT 1' >/dev/null 2>&1"]
             initialDelaySeconds: 10
             periodSeconds: 5
             timeoutSeconds: 5

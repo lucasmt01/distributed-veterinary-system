@@ -5,11 +5,16 @@ metadata:
   namespace: veterinaria
 data:
   TZ: "America/Fortaleza"
-  MYSQL_DATABASE: "clinica_veterinaria"
-  MYSQL_USER: "veterinaria"
   DB_HOST: "db"
   DB_PORT: "3306"
   DB_CONNECTION: "mysql"
+  # Um banco (schema) e um usuário MySQL por serviço: nenhum serviço enxerga as tabelas do outro.
+  USUARIOS_DB_NAME: "vet_usuarios"
+  USUARIOS_DB_USER: "svc_usuarios"
+  AGENDAMENTO_DB_NAME: "vet_agendamento"
+  AGENDAMENTO_DB_USER: "svc_agendamento"
+  PAGAMENTOS_DB_NAME: "vet_pagamentos"
+  PAGAMENTOS_DB_USER: "svc_pagamentos"
   RABBITMQ_HOST: "rabbitmq"
   RABBITMQ_PORT: "5672"
   RABBITMQ_VHOST: "/"
@@ -22,6 +27,7 @@ data:
   EMAIL_PASS: ""
   EMAIL_FROM: "Clínica Veterinária <clinica@example.test>"
   SEED_DEMO: "true"
+  JWT_TTL_HOURS: "2"
   USER_SERVICE_HOST: "usuario-service"
   USER_SERVICE_PORT: "5001"
   USUARIOS_URL: "http://usuario-interface:5000"
@@ -29,7 +35,7 @@ data:
   PAGAMENTOS_URL: "http://pagamentos:8000"
   SERVICE_USUARIOS_URL: "http://usuario-interface:5000"
   SERVICE_PAGAMENTOS_URL: "http://pagamentos:8000/api/payloads"
-  GRPC_TARGET: "agendamento:9090"
+  GRPC_TARGET: "dns:///agendamento:9090"
   API_USUARIOS: "http://usuario-interface:5000"
   API_AGENDAMENTO: "http://agendamento-interface:8080"
   API_PAGAMENTOS: "http://pagamentos:8000"
@@ -44,10 +50,36 @@ metadata:
 type: Opaque
 stringData:
   MYSQL_ROOT_PASSWORD: "root_demo_123"
-  MYSQL_PASSWORD: "veterinaria_demo_123"
+  USUARIOS_DB_PASSWORD: "usuarios_demo_123"
+  AGENDAMENTO_DB_PASSWORD: "agendamento_demo_123"
+  PAGAMENTOS_DB_PASSWORD: "pagamentos_demo_123"
   RABBITMQ_PASSWORD: "rabbit_demo_123"
   RABBITMQ_URL: "amqp://admin:rabbit_demo_123@rabbitmq:5672"
-  JWT_SECRET: "jwt_local_demo_trocar_1234567890123456789"
   INTERNAL_SERVICE_TOKEN: "servico_local_demo_trocar_123456789"
   APP_KEY: "base64:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
   DEMO_PASSWORD: "DemoVet123!"
+# As chaves RSA do JWT NÃO ficam no repositório: iniciar-k8s.ps1 gera o
+# Secret "veterinaria-jwt" (privada, só para o serviço de usuários) e o
+# ConfigMap "veterinaria-jwt-public" (pública, para agendamento e pagamentos).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-bootstrap
+  namespace: veterinaria
+data:
+  bootstrap.sh: |
+    set -eu
+    mysql -h db -uroot -p"$MYSQL_ROOT_PASSWORD" <<SQL
+    CREATE DATABASE IF NOT EXISTS ${USUARIOS_DB_NAME} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE DATABASE IF NOT EXISTS ${AGENDAMENTO_DB_NAME} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE DATABASE IF NOT EXISTS ${PAGAMENTOS_DB_NAME} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE USER IF NOT EXISTS '${USUARIOS_DB_USER}'@'%' IDENTIFIED BY '${USUARIOS_DB_PASSWORD}';
+    CREATE USER IF NOT EXISTS '${AGENDAMENTO_DB_USER}'@'%' IDENTIFIED BY '${AGENDAMENTO_DB_PASSWORD}';
+    CREATE USER IF NOT EXISTS '${PAGAMENTOS_DB_USER}'@'%' IDENTIFIED BY '${PAGAMENTOS_DB_PASSWORD}';
+    GRANT ALL PRIVILEGES ON ${USUARIOS_DB_NAME}.* TO '${USUARIOS_DB_USER}'@'%';
+    GRANT ALL PRIVILEGES ON ${AGENDAMENTO_DB_NAME}.* TO '${AGENDAMENTO_DB_USER}'@'%';
+    GRANT ALL PRIVILEGES ON ${PAGAMENTOS_DB_NAME}.* TO '${PAGAMENTOS_DB_USER}'@'%';
+    FLUSH PRIVILEGES;
+    SQL
+    echo "Bancos e usuários por serviço prontos."

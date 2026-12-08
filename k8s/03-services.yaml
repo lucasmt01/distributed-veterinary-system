@@ -1,3 +1,4 @@
+# Cada serviço recebe somente as credenciais do PRÓPRIO banco (sem envFrom do Secret inteiro).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,7 +22,9 @@ spec:
             - containerPort: 3003
           envFrom:
             - configMapRef: { name: veterinaria-config }
-            - secretRef: { name: veterinaria-secrets }
+          env:
+            - name: RABBITMQ_URL
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: RABBITMQ_URL } }
           readinessProbe:
             httpGet:
               path: /
@@ -53,7 +56,7 @@ metadata:
   name: usuario-service
   namespace: veterinaria
 spec:
-  replicas: 1
+  replicas: 1   # iniciar-k8s.ps1 escala para 2 depois que o schema foi criado
   selector:
     matchLabels:
       app: usuario-service
@@ -68,16 +71,25 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5001
-          env:
-            - name: DB_NAME
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_DATABASE } }
-            - name: DB_USER
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_USER } }
-            - name: DB_PASSWORD
-              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: MYSQL_PASSWORD } }
           envFrom:
             - configMapRef: { name: veterinaria-config }
-            - secretRef: { name: veterinaria-secrets }
+          env:
+            - name: DB_NAME
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: USUARIOS_DB_NAME } }
+            - name: DB_USER
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: USUARIOS_DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: USUARIOS_DB_PASSWORD } }
+            - name: RABBITMQ_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: RABBITMQ_PASSWORD } }
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: INTERNAL_SERVICE_TOKEN } }
+            - name: DEMO_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: DEMO_PASSWORD } }
+            - name: JWT_PRIVATE_KEY   # só este serviço assina tokens
+              valueFrom: { secretKeyRef: { name: veterinaria-jwt, key: private.pem } }
+            - name: JWT_PUBLIC_KEY
+              valueFrom: { configMapKeyRef: { name: veterinaria-jwt-public, key: public.pem } }
           readinessProbe:
             tcpSocket:
               port: 5001
@@ -170,9 +182,12 @@ spec:
         - name: pagamentos
           image: veterinaria-pagamentos:latest
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "set -eu; php artisan migrate --force; php artisan notifications:work & exec php artisan serve --host=0.0.0.0 --port=8000 --no-reload"]
+          # Só a API (e as migrations). O worker do outbox é o Deployment pagamentos-worker.
+          command: ["sh", "-c", "set -eu; php artisan migrate --force; exec php artisan serve --host=0.0.0.0 --port=8000 --no-reload"]
           ports:
             - containerPort: 8000
+          envFrom:
+            - configMapRef: { name: veterinaria-config }
           env:
             - name: APP_ENV
               value: "local"
@@ -187,14 +202,19 @@ spec:
             - name: PHP_CLI_SERVER_WORKERS
               value: "4"
             - name: DB_DATABASE
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_DATABASE } }
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: PAGAMENTOS_DB_NAME } }
             - name: DB_USERNAME
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_USER } }
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: PAGAMENTOS_DB_USER } }
             - name: DB_PASSWORD
-              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: MYSQL_PASSWORD } }
-          envFrom:
-            - configMapRef: { name: veterinaria-config }
-            - secretRef: { name: veterinaria-secrets }
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: PAGAMENTOS_DB_PASSWORD } }
+            - name: APP_KEY
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: APP_KEY } }
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: INTERNAL_SERVICE_TOKEN } }
+            - name: RABBITMQ_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: RABBITMQ_PASSWORD } }
+            - name: JWT_PUBLIC_KEY
+              valueFrom: { configMapKeyRef: { name: veterinaria-jwt-public, key: public.pem } }
           readinessProbe:
             httpGet:
               path: /up
@@ -206,6 +226,62 @@ spec:
               path: /up
               port: 8000
             initialDelaySeconds: 20
+            periodSeconds: 10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pagamentos-worker
+  namespace: veterinaria
+spec:
+  replicas: 2   # seguro: a reserva de eventos usa FOR UPDATE SKIP LOCKED
+  selector:
+    matchLabels:
+      app: pagamentos-worker
+  template:
+    metadata:
+      labels:
+        app: pagamentos-worker
+    spec:
+      containers:
+        - name: worker
+          image: veterinaria-pagamentos:latest
+          imagePullPolicy: IfNotPresent
+          command: ["php", "artisan", "outbox:work"]
+          envFrom:
+            - configMapRef: { name: veterinaria-config }
+          env:
+            - name: APP_ENV
+              value: "local"
+            - name: APP_DEBUG
+              value: "false"
+            - name: LOG_CHANNEL
+              value: "stderr"
+            - name: CACHE_STORE
+              value: "array"
+            - name: SESSION_DRIVER
+              value: "array"
+            - name: PHP_CLI_SERVER_WORKERS
+              value: "4"
+            - name: DB_DATABASE
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: PAGAMENTOS_DB_NAME } }
+            - name: DB_USERNAME
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: PAGAMENTOS_DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: PAGAMENTOS_DB_PASSWORD } }
+            - name: APP_KEY
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: APP_KEY } }
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: INTERNAL_SERVICE_TOKEN } }
+            - name: RABBITMQ_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: RABBITMQ_PASSWORD } }
+            - name: JWT_PUBLIC_KEY
+              valueFrom: { configMapKeyRef: { name: veterinaria-jwt-public, key: public.pem } }
+          # O worker atualiza este arquivo a cada ciclo; se parar por 30s o pod é reiniciado.
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/outbox-heartbeat && [ $(( $(date +%s) - $(stat -c %Y /tmp/outbox-heartbeat) )) -lt 30 ]"]
+            initialDelaySeconds: 30
             periodSeconds: 10
 ---
 apiVersion: v1
@@ -228,7 +304,7 @@ metadata:
   name: agendamento
   namespace: veterinaria
 spec:
-  replicas: 1
+  replicas: 1   # iniciar-k8s.ps1 escala para 2 depois que o schema foi criado
   selector:
     matchLabels:
       app: agendamento
@@ -244,16 +320,21 @@ spec:
           ports:
             - containerPort: 9090
             - containerPort: 8080
-          env:
-            - name: SPRING_DATASOURCE_URL
-              value: "jdbc:mysql://db:3306/clinica_veterinaria?serverTimezone=America/Fortaleza"
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: MYSQL_USER } }
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: MYSQL_PASSWORD } }
           envFrom:
             - configMapRef: { name: veterinaria-config }
-            - secretRef: { name: veterinaria-secrets }
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: "jdbc:mysql://db:3306/vet_agendamento?serverTimezone=America/Fortaleza"
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: { configMapKeyRef: { name: veterinaria-config, key: AGENDAMENTO_DB_USER } }
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: AGENDAMENTO_DB_PASSWORD } }
+            - name: RABBITMQ_PASSWORD
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: RABBITMQ_PASSWORD } }
+            - name: INTERNAL_SERVICE_TOKEN
+              valueFrom: { secretKeyRef: { name: veterinaria-secrets, key: INTERNAL_SERVICE_TOKEN } }
+            - name: JWT_PUBLIC_KEY
+              valueFrom: { configMapKeyRef: { name: veterinaria-jwt-public, key: public.pem } }
           readinessProbe:
             tcpSocket:
               port: 9090
@@ -266,12 +347,14 @@ spec:
             initialDelaySeconds: 40
             periodSeconds: 15
 ---
+# Headless: o DNS devolve o IP de cada réplica e o gateway balanceia (round_robin) entre elas.
 apiVersion: v1
 kind: Service
 metadata:
   name: agendamento
   namespace: veterinaria
 spec:
+  clusterIP: None
   selector:
     app: agendamento
   ports:

@@ -27,22 +27,25 @@ class RabbitMQService {
       await channel.prefetch(1);
       await channel.consume(QUEUE, async msg => {
         if (!msg) return;
+        // Correlation-id vindo do serviço que publicou (header AMQP ou correlationId)
+        const rid = msg.properties.headers?.['x-request-id'] || msg.properties.correlationId || '-';
         try {
           let data;
           try { data = JSON.parse(msg.content.toString()); } catch { throw new TypeError('JSON inválido'); }
           if (!data || typeof data.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email) ||
               typeof data.assunto !== 'string' || typeof data.mensagem !== 'string') throw new TypeError('Contrato inválido');
-          const result = await emailService.sendEmail(data.email, data.assunto, data.mensagem);
+          const result = await emailService.sendEmail(data.email, data.assunto, data.mensagem, rid);
           if (!result.success) throw new Error(result.error);
           channel.ack(msg);
-          console.log('Notificação entregue:', data.assunto);
+          console.log(`[rid=${rid}] Notificação entregue:`, data.assunto);
         } catch (error) {
           const retries = Number(msg.properties.headers?.retries || 0);
-          console.error('Falha de notificação:', error.message, 'tentativas:', retries);
+          console.error(`[rid=${rid}] Falha de notificação:`, error.message, 'tentativas:', retries);
           if (error instanceof TypeError || retries >= 5) channel.nack(msg, false, false);
           else {
             try {
-              channel.sendToQueue(QUEUE + '.retry', msg.content, { persistent: true, contentType: 'application/json', headers: { retries: retries + 1 } });
+              channel.sendToQueue(QUEUE + '.retry', msg.content, { persistent: true, contentType: 'application/json',
+                correlationId: rid, headers: { retries: retries + 1, 'x-request-id': rid } });
               await channel.waitForConfirms();
               channel.ack(msg);
             } catch { try { await this.connection.close(); } catch {} }

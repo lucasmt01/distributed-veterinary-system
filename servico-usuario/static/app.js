@@ -9,10 +9,13 @@ function scheduleRefresh() {clearTimeout(refreshTimer);const token=state.token;r
 function notify(message, error=false) { $('feedback').textContent=message; $('feedback').className=error?'error':''; $('feedback').hidden=false; clearTimeout(feedbackTimer); feedbackTimer=setTimeout(()=>$('feedback').hidden=true,7000); }
 async function api(path, method='GET', data) {
   const requestToken=state.token;
-  const response=await fetch(path,{method,headers:{'Content-Type':'application/json',...(state.token?{Authorization:`Bearer ${state.token}`}:{})},body:data===undefined?undefined:JSON.stringify(data)});
+  // Correlation-id: o mesmo id aparece nos logs de todos os serviços por onde a requisição passar
+  const requestId=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/-/g,'').slice(0,16);
+  const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Request-ID':requestId,...(state.token?{Authorization:`Bearer ${state.token}`}:{})},body:data===undefined?undefined:JSON.stringify(data)});
   const result=await response.json().catch(()=>({message:'Não foi possível processar a resposta'}));
+  console.debug(`[rid=${requestId}] ${method} ${path} -> ${response.status}`);
   if(requestToken!==state.token)throw new Error('A sessão foi alterada. Atualize a tela.');
-  if(!response.ok) { if(response.status===401 && state.user) logout(); throw new Error(result.message||'Não foi possível concluir a operação'); }
+  if(!response.ok) { if(response.status===401 && state.user) logout(); throw new Error(`${result.message||'Não foi possível concluir a operação'} (id: ${requestId})`); }
   return result;
 }
 async function busy(form, action) { const buttons=[...form.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);try {await action();} catch(e){notify(e.message,true);} finally {buttons.forEach(b=>b.disabled=false);} }
@@ -63,7 +66,7 @@ function appointmentCard(c) {
   card.append(element('span',statuses[c.status]||c.status,`badge ${c.status==='CANCELADA'?'cancelled':c.status==='PENDENTE_VALIDACAO'?'pending':''}`),element('h3',c.servico),element('p',date(c.dataHora)),element('p',`${animal?.name||`Animal #${c.animalId}`} • ${vet?.name||`Veterinário #${c.veterinarioId}`}`),element('p',`Consulta #${c.id} • ${paymentStatuses[c.pagamentoStatus]||(c.pagamentoId?'Pagamento disponível':'Preparando pagamento…')}`));
   const actions=element('div',undefined,'actions');
   if(c.pagamentoId)actions.append(action('Ver pagamento',async()=>{const p=await api(`/payments/${c.pagamentoId}`);notify(`Consulta #${p.agendamento_id}: ${money(p.total)} • ${paymentStatuses[p.status]||p.status}`);}));
-  if(c.status==='PENDENTE_VALIDACAO'&&c.pagamentoId)actions.append(action('Simular pagamento',async()=>{await api(`/payments/${c.pagamentoId}`,'POST');notify('Pagamento simulado confirmado.');await refresh();},'primary'));
+  if(c.status==='PENDENTE_VALIDACAO'&&c.pagamentoId)actions.append(action('Simular pagamento',async()=>{const r=await api(`/payments/${c.pagamentoId}`,'POST');notify(r.message||'Pagamento simulado confirmado.');await refresh();if(!r.consulta_confirmada)scheduleRefresh();},'primary'));
   if(!['CANCELADA','CONCLUIDA'].includes(c.status))actions.append(action('Cancelar consulta',async()=>{if(!window.confirm('Cancelar esta consulta e liberar o horário?'))return;await api(`/api/agendamentos/${c.id}`,'DELETE');notify('Consulta cancelada. O pagamento será atualizado.');await refresh();scheduleRefresh();},'quiet danger'));
   card.append(actions);return card;
 }

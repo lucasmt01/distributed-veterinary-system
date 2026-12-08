@@ -12,7 +12,6 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 import requests
-import pymysql
 import pika
 
 U = os.getenv('API_USUARIOS', 'http://usuario-interface:5000')
@@ -217,6 +216,26 @@ class VeterinaryIntegration(unittest.TestCase):
         overlapping=payload|dict(dataHora=(datetime.fromisoformat(when)+timedelta(minutes=59)).isoformat())
         self.assertEqual(call(A,'/api/agendamentos/horarios','POST',self.admin,overlapping).status_code,409)
         self.assertIn(created.json()['id'],[h['id'] for h in call(A,f'/api/agendamentos/horarios?veterinarioId={vet}&servico=Vacinação',token=self.token).json()])
+
+
+    def test_19_internal_api_requires_service_token(self):
+        # A API interna de usuários (usada pelo agendamento) não fica aberta ao público
+        self.assertEqual(call(U, f'/internal/users/{self.tutors[0]["user"]["id"]}').status_code, 403)
+        self.assertEqual(call(U, '/internal/veterinarios', token=self.admin).status_code, 403)
+
+    def test_20_jwt_rs256_validated_locally(self):
+        header = json.loads(__import__('base64').urlsafe_b64decode(self.token.split('.')[0] + '=='))
+        self.assertEqual(header['alg'], 'RS256')
+        forged = self.token[:-4] + ('AAAA' if not self.token.endswith('AAAA') else 'BBBB')
+        self.assertEqual(call(A, '/api/agendamentos', token=forged).status_code, 401)
+        self.assertEqual(call(A, '/api/agendamentos', token=self.token).status_code, 200)
+
+    def test_21_request_id_propagated(self):
+        rid = 'teste' + self.run_id
+        response = requests.get(U + '/api/agendamentos', headers={'Authorization': 'Bearer ' + self.token, 'X-Request-ID': rid}, timeout=20)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get('X-Request-ID'), rid)
+        self.assertEqual(requests.get(A + '/api/servicos', headers={'Authorization': 'Bearer ' + self.token, 'X-Request-ID': rid}, timeout=20).headers.get('X-Request-ID'), rid)
 
 
 class RecordingResult(unittest.TextTestResult):

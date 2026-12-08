@@ -1,0 +1,27 @@
+# Cria (de forma idempotente) um banco e um usuário MySQL por serviço.
+# Cada serviço só recebe as credenciais do próprio banco.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-bootstrap
+  namespace: veterinaria
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: db-bootstrap
+          image: mysql:8.0
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/scripts/bootstrap.sh"]
+          envFrom:
+            - configMapRef: { name: veterinaria-config }
+            - secretRef: { name: veterinaria-secrets }
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: db-bootstrap

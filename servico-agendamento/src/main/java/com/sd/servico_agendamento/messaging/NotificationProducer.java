@@ -28,9 +28,17 @@ public class NotificationProducer {
                 .build();
 
         try {
-            log.info("Enviando notificação para RabbitMQ: {}", email);
+            log.info("Enviando notificação para RabbitMQ: {}", assunto);
             var correlation = new org.springframework.amqp.rabbit.connection.CorrelationData(java.util.UUID.randomUUID().toString());
-            rabbitTemplate.convertAndSend(exchange, routingKey, notificacao, correlation);
+            String requestId = com.sd.servico_agendamento.config.RequestId.current();
+            rabbitTemplate.convertAndSend(exchange, routingKey, notificacao, message -> {
+                // Correlation-id segue na mensagem AMQP até o serviço de notificações
+                if (requestId != null) {
+                    message.getMessageProperties().setHeader("x-request-id", requestId);
+                    message.getMessageProperties().setCorrelationId(requestId);
+                }
+                return message;
+            }, correlation);
             var confirm = correlation.getFuture().get(5, java.util.concurrent.TimeUnit.SECONDS);
             if (!confirm.isAck() || correlation.getReturned() != null) {
                 throw new IllegalStateException("Broker não confirmou a entrega roteada");

@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copiar código da interface
 COPY user_interface.py .
+COPY request_context.py .
 COPY templates ./templates
 COPY static ./static
 

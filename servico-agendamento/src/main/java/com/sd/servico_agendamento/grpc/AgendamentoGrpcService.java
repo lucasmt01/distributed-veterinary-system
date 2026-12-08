@@ -1,5 +1,6 @@
 package com.sd.servico_agendamento.grpc;
 import com.sd.servico_agendamento.grpc.stubs.*;
+import com.sd.servico_agendamento.config.RequestId;
 import com.sd.servico_agendamento.mapper.AgendamentoMapper;
 import com.sd.servico_agendamento.service.*;
 import io.grpc.stub.StreamObserver;
@@ -15,11 +16,23 @@ public class AgendamentoGrpcService extends AgendamentoServiceGrpc.AgendamentoSe
     private final AgendamentoMapper mapper;
     private final UserAuth auth;
     private final ObjectMapper json;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgendamentoGrpcService.class);
+
     private <T> void execute(StreamObserver<T> observer,Supplier<T> action) {
-        try { observer.onNext(action.get()); observer.onCompleted(); }
-        catch(io.grpc.StatusRuntimeException e) { observer.onError(e); }
-        catch(Exception e) { org.slf4j.LoggerFactory.getLogger(getClass()).error("Falha gRPC",e);
-            observer.onError(Status.INTERNAL.withDescription("Falha no serviço de agendamento").asRuntimeException()); }
+        // Correlation-id vindo do gateway (metadata gRPC) → MDC para os logs desta chamada
+        RequestId.set(RequestId.CONTEXT_KEY.get());
+        try {
+            observer.onNext(action.get());
+            observer.onCompleted();
+        } catch (io.grpc.StatusRuntimeException e) {
+            log.info("gRPC recusado: {} {}", e.getStatus().getCode(), e.getStatus().getDescription());
+            observer.onError(e);
+        } catch (Exception e) {
+            log.error("Falha gRPC", e);
+            observer.onError(Status.INTERNAL.withDescription("Falha no serviço de agendamento").asRuntimeException());
+        } finally {
+            RequestId.set(null);
+        }
     }
     @Override public void agendarConsulta(AgendarConsultaRequest r,StreamObserver<ConsultaResponse> o) {
         execute(o,()->mapper.toGrpcResponse(service.agendar(auth.require(r.getToken()),r.getTutorId(),r.getAnimalId(),r.getVeterinarioId(),r.getServico(),r.getDataHora())));

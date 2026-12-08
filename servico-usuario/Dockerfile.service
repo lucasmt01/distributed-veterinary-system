@@ -16,6 +16,8 @@ COPY database.py .
 COPY user_service.py .
 COPY rabbitmq_publisher.py .
 COPY bootstrap_demo.py .
+COPY request_context.py .
+COPY gerar_chaves_jwt.py .
 
 # Expor porta do serviço
 EXPOSE 5001

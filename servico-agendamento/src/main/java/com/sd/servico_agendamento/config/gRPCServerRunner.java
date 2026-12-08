@@ -27,7 +27,7 @@ public class gRPCServerRunner {
     @PostConstruct
     public void start() throws IOException {
         this.server = ServerBuilder.forPort(port)
-                .addService(agendamentoGrpcService)
+                .addService(io.grpc.ServerInterceptors.intercept(agendamentoGrpcService, new RequestId.ServerInterceptorImpl()))
                 .build()
                 .start();
         log.info("Servidor gRPC iniciado na porta: {}", port);

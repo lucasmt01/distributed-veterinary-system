@@ -36,7 +36,7 @@ class EmailService {
    * @param {string} subject - Assunto do e-mail
    * @param {string} message - Conteúdo da mensagem
    */
-  async sendEmail(to, subject, message) {
+  async sendEmail(to, subject, message, requestId) {
     try {
       if (!this.transporter) {
         throw new Error('Transportador de e-mail não configurado.');
@@ -46,11 +46,13 @@ class EmailService {
         from: config.email.from,
         to: to,
         subject: subject,
-        html: this.formatEmailTemplate(subject, message)
+        html: this.formatEmailTemplate(subject, message),
+        // Permite rastrear o e-mail até a requisição de origem (visível no Mailpit)
+        headers: requestId && requestId !== '-' ? { 'X-Request-ID': requestId } : undefined
       };
 
       const info = await this.transporter.sendMail(mailOptions);
-      console.log(`📧 E-mail enviado com sucesso para ${to}. ID: ${info.messageId}`);
+      console.log(`[rid=${requestId || '-'}] 📧 E-mail enviado para ${to}. ID: ${info.messageId}`);
       return { success: true, messageId: info.messageId };
     } catch (error) {
       console.error(`❌ Erro no envio de e-mail para ${to}:`, error.message);
