@@ -1,51 +1,81 @@
 # Sistema Distribuído de Consultas Veterinárias
 
-**Clínica Viva** é a adaptação acadêmica do [distributed-medical-system](https://github.com/samuellopess03/distributed-medical-system) para a disciplina de Sistemas Distribuídos da UFC, Campus de Crateús. Reaproveita Python, Java, Laravel e Node.js para demonstrar comunicação entre serviços, persistência compartilhada e integração assíncrona.
+**Clínica Viva** é o Projeto Final da disciplina de **Sistemas Distribuídos** (UFC, Campus de Crateús, Prof. Anderson Almada). É um sistema de consultas veterinárias formado por microsserviços em Python, Java, PHP e Node.js, que se comunicam por **Sockets TCP, gRPC, HTTP/REST e RabbitMQ** e são implantados em **Kubernetes**.
 
-## Funcionalidades
+> **Documento de entrega:** [docs/entrega-projeto.md](docs/entrega-projeto.md). Ele traz a descrição, o diagrama de arquitetura, as tecnologias, o repositório e a participação dos integrantes.
+> **Detalhes técnicos:** [docs/arquitetura.md](docs/arquitetura.md). Ele cobre os protocolos, os dados, o outbox, a saga e a autenticação.
 
-- Cadastro e autenticação de tutores com senha bcrypt e JWT; administração de usuários e perfis.
-- Múltiplos animais por tutor, listagem e edição com controle de propriedade.
-- Catálogo de veterinários, cinco serviços e horários publicados para os próximos sete dias.
-- Publicação de vagas futuras pela equipe, com proteção contra sobreposição de 60 minutos.
-- Agendamento, acompanhamento e cancelamento; proteção contra disputa e sobreposição de horários.
-- Pagamento **simulado**, confirmação da consulta e cancelamento/estorno simulado.
-- Eventos persistentes, RabbitMQ, notificações SMTP capturadas no Mailpit, retentativas e fila de mensagens inválidas.
-- Interface web responsiva em português, incluindo recepção, e cliente interativo Python.
+## Atendimento aos requisitos
 
-Os resultados efetivamente executados e eventuais limitações estão em [relatorio-testes.md](docs/relatorio-testes.md). Não se trata de aplicação de produção ou cobrança financeira real.
+| Requisito | Atendimento |
+|---|---|
+| Arquitetura de microsserviços | 4 serviços de domínio (Usuários, Agendamento, Pagamentos, Notificações) e 2 gateways HTTP. Cada serviço tem linguagem, imagem e **banco próprios**. |
+| Pelo menos 3 tecnologias de comunicação | **4**: Sockets TCP, gRPC, HTTP/REST e RabbitMQ (mais SMTP para os e-mails). |
+| Implantação | **Kubernetes**, no namespace `veterinaria` ([`k8s/`](k8s)). Vale o bônus. |
+| Funcionamento integrado | Um agendamento passa por HTTP → gRPC → HTTP → AMQP → SMTP. Há uma suíte de integração sem mocks. |
+| Entrega e apresentação | Documento e repositório em **07/12**; apresentação e arguição em **08/12**. |
 
-A referência acadêmica vigente é a orientação **Projeto Final (2026)** fornecida pelo grupo: pelo menos três tecnologias entre Sockets, gRPC, HTTP/REST, RMI e RabbitMQ. Esta solução usa quatro delas e é orquestrada via **Kubernetes** (namespace `veterinaria`, atendendo inclusive ao bônus de orquestração). Documento e projeto no GitHub: **07/12**; apresentação e arguição: **08/12**, conforme o PDF.
+## Descrição da aplicação
 
-## Arquitetura e tecnologias
+**Objetivo:** organizar o atendimento de uma clínica veterinária (tutores, animais, agenda, pagamento e avisos por e-mail). Na parte acadêmica, mostra comunicação síncrona e assíncrona, consistência eventual, tolerância a falhas e escala horizontal.
+
+**Funcionalidades:**
+- **Contas e autenticação:**
+  - cadastro de tutores com senha bcrypt e login com **JWT RS256**;
+  - perfis de tutor, veterinário, recepção e administração.
+- **Animais:** cada tutor pode ter vários e só ele os acessa.
+- **Catálogo:** veterinários, cinco serviços e horários publicados pela equipe, com vagas a pelo menos 60 minutos uma da outra.
+- **Agendamento:** protegido contra reserva duplicada, inclusive com pedidos simultâneos.
+- **Pagamento simulado:**
+  - pagar confirma a consulta;
+  - se a consulta já tiver sido cancelada, o pagamento é **estornado automaticamente** (saga).
+- **Cancelamento:** libera a vaga, mantém o histórico e cancela ou estorna o pagamento.
+- **Notificações:**
+  - e-mails enviados via RabbitMQ e capturados no Mailpit;
+  - falhas são repetidas automaticamente e mensagens inválidas vão para uma fila separada (DLQ).
+- **Rastreio:** um `X-Request-ID` acompanha a requisição em todos os serviços.
+- **Interfaces:** web responsiva em português e cliente CLI em Python.
+
+**Usuários:** tutores, recepção, administração e veterinários. Também os sistemas internos: os serviços entre si, o Job de seed e o servidor SMTP.
+
+Não é uma aplicação de produção e não faz cobrança real.
+
+## Arquitetura
+
+Cada seta mostra o sentido da comunicação e a tecnologia usada. As linhas tracejadas são assíncronas.
 
 ```mermaid
 flowchart LR
-    C[Web / Cliente Python] -->|HTTP REST| U[Flask 5000: web e API de usuários]
-    U -->|TCP JSON com newline| US[Python 5001: tutores e animais]
-    C -->|HTTP REST| G[Flask 8080: API de agenda]
-    U -->|HTTP REST| G
-    U -->|HTTP REST: proxy web| P
-    G -->|gRPC / protobuf / HTTP2| A[Java 9090: vagas e consultas]
-    A -->|HTTP REST interno: dados de tutor, animal e veterinário| U
-    C -->|HTTP REST| P[Laravel 8000: pagamentos simulados]
-    A -->|HTTP REST| P
-    P -->|HTTP callback via gateway gRPC| G
-    US -->|SQL| DBU[(MySQL: vet_usuarios)]
-    A -->|SQL| DBA[(MySQL: vet_agendamento)]
-    P -->|SQL| DBP[(MySQL: vet_pagamentos)]
-    US -->|AMQP| R[RabbitMQ 5672: filas duráveis e retry]
-    A -->|AMQP| R
-    P -->|AMQP| R
-    R -->|AMQP: entrega| N[Node 3003: consumidor e e-mails]
-    N -->|AMQP: ACK e retry| R
-    N -->|SMTP| M[Mailpit 1025: SMTP / 8025: captura]
-    S[Job Python: seed e testes] -->|HTTP REST| U
-    S -->|HTTP REST| G
-    S -->|HTTP REST| P
+    WEB["Navegador / CLI"] -->|HTTP/REST| UI["usuario-interface<br/>Flask :5000"]
+    UI -->|"Socket TCP<br/>JSON por linha"| US["usuario-service<br/>Python TCP :5001"]
+    UI -->|"HTTP/REST (proxy)"| AG["agendamento-interface<br/>Flask :8080"]
+    UI -->|"HTTP/REST (proxy)"| P["pagamentos<br/>Laravel :8000"]
+    AG -->|"gRPC / Protobuf"| A["agendamento<br/>Java gRPC :9090"]
+    A -->|"HTTP/REST /internal/*"| UI
+    A -->|"HTTP/REST criar/cancelar pagamento"| P
+    PW["pagamentos-worker<br/>Laravel"] -->|"HTTP/REST confirmar consulta"| AG
+    US -.->|AMQP| R{{"RabbitMQ :5672"}}
+    A -.->|AMQP| R
+    PW -.->|AMQP| R
+    R -.->|AMQP| N["notificacoes<br/>Node.js"]
+    N -->|SMTP| M["Mailpit :1025 / :8025"]
+    US -->|SQL| DBU[("vet_usuarios")]
+    A -->|SQL| DBA[("vet_agendamento")]
+    P -->|SQL| DBP[("vet_pagamentos")]
+    PW -->|SQL| DBP
 ```
 
-O gRPC principal atravessa pods e linguagens **Python → Java**. O JWT é assinado com RS256 pelo serviço de usuários e validado localmente (chave pública) pelo Java e pelo Laravel. O gateway REST Java original foi preservado internamente; a entrada pública de agendamento é o gateway Python. TCP (`5001`) e gRPC (`9090`) ficam disponíveis somente na rede interna do cluster Kubernetes. RabbitMQ é o broker implementado. Detalhes, mensagens, tabelas e consistência: [arquitetura.md](docs/arquitetura.md).
+O documento de entrega traz a [tabela de cada comunicação](docs/entrega-projeto.md#423-tabela-de-comunicações) e o [diagrama de sequência do fluxo principal](docs/entrega-projeto.md#424-fluxo-principal-agendar-e-pagar-uma-consulta). TCP (`5001`) e gRPC (`9090`) só ficam acessíveis dentro do cluster. O gRPC liga duas linguagens: **Python → Java**.
+
+## Tecnologias
+
+| Componente | Tecnologias |
+|---|---|
+| Usuários | Python 3.11, `socket` + `ThreadPoolExecutor`, Flask 3, SQLAlchemy 2, bcrypt, PyJWT (RS256), pika |
+| Agendamento | Java 21, Spring Boot 3.4, JPA, gRPC-Java 1.77, Protobuf; gateway Python com grpcio |
+| Pagamentos | PHP 8.4, Laravel 12, php-amqplib, OpenSSL |
+| Notificações | Node.js 22, amqplib, nodemailer |
+| Infraestrutura | MySQL 8.0 (um banco por serviço), RabbitMQ 4.1, Mailpit, Docker, Kubernetes (Deployments, Services, ConfigMap, Secret, PVC, Jobs) |
 
 ### Decisões de sistema distribuído
 
@@ -118,7 +148,7 @@ Com `.\expor-k8s.ps1` ativo, os serviços ficam disponíveis localmente nas port
 | http://localhost:8025 | E-mails capturados pelo Mailpit |
 | http://localhost:15672 | RabbitMQ Management |
 | `usuario-service:5001` | TCP interno (ClusterIP) |
-| `agendamento:9090` | gRPC interno (ClusterIP) |
+| `agendamento:9090` | gRPC interno (Service headless, balanceado entre réplicas) |
 | `mailpit:1025` | SMTP interno |
 | `db:3306` | MySQL interno (ClusterIP) |
 
@@ -182,30 +212,26 @@ No **Docker Desktop**, acesse a aba **Kubernetes** e selecione o namespace **`ve
 | `scripts/` | Seed (`init_system.py`), cliente CLI (`veterinaria.py`) e suíte de integração (`test_veterinary.py`) |
 | `docs/` | Arquitetura, entrega e evidências |
 
-## Equipe e divisão de atividades
+## Participação dos integrantes
 
-| Integrante | Função e responsabilidades |
-|---|---|
-| Francisco Jefferson Lima de Miranda | Validação funcional, execução de testes manuais e identificação de inconsistências nos fluxos do sistema. |
-| Lucas Eduardo Mota | Desenvolvimento e adaptação veterinária, implementação de funcionalidades, integração entre serviços, infraestrutura Docker, automação de testes e correções técnicas. |
-| Lucas Lima Cavalcante | Documentação, elaboração dos slides e organização do roteiro da apresentação acadêmica. |
-| Samuel Lopes de Sousa | Apoio técnico à arquitetura distribuída, revisão dos mecanismos de comunicação e validação das integrações. |
-| Thiago Soares Vasconcelos | Product Owner (PO): definição de requisitos, organização do escopo, regras de negócio e elaboração do diagrama de arquitetura. |
-
-A divisão foi informada pelo grupo, que também informou a conclusão da validação manual. O acompanhamento distingue as entregas já disponíveis das atividades de fechamento, sem presumir autoria individual de cada teste ou alteração.
-
-| Responsável | Entregas disponíveis e verificadas | Atividades previstas para fechamento |
+| Integrante | Função | Atividades e responsabilidades |
 |---|---|---|
-| Francisco Jefferson Lima de Miranda | Validação manual do projeto informada pelo grupo; inconsistências apontadas investigadas e retestadas. | Conferência do registro das validações e preparação da apresentação desses resultados. |
-| Lucas Eduardo Mota | Adaptação veterinária, funcionalidades, integrações, Docker, automação de testes e correções validadas localmente. | Revisão do diff e preparação da publicação final após decisão do grupo. |
-| Lucas Lima Cavalcante | Documentação técnica e roteiro de demonstração disponíveis. | Elaboração/revisão dos slides e organização do ensaio. |
-| Samuel Lopes de Sousa | Arquitetura, protocolos e integrações conferidos na auditoria, como base para a revisão técnica. | Revisão final das integrações e preparação das explicações dos protocolos. |
-| Thiago Soares Vasconcelos | Requisitos, regras de negócio e diagrama de arquitetura fornecidos pelo grupo. | Conferência final do escopo e dos critérios de aceitação. |
+| Francisco Jefferson Lima de Miranda | Qualidade e arquitetura distribuída | Validação funcional e testes manuais. Refatoração da arquitetura: banco por serviço, outbox com várias réplicas, saga de pagamento, JWT RS256, *pool* do servidor de sockets e `X-Request-ID`. |
+| Lucas Eduardo Mota | Desenvolvimento e integração | Adaptação veterinária, funcionalidades, integração entre serviços, Docker, automação de testes e correções. |
+| Lucas Lima Cavalcante | Documentação e apresentação | Documentação, slides e roteiro da apresentação. |
+| Samuel Lopes de Sousa | Arquitetura e implantação | Serviço de agendamento (gRPC/Java), integração com RabbitMQ e pagamentos, migração para Kubernetes e revisão dos mecanismos de comunicação. |
+| Thiago Soares Vasconcelos | Product Owner | Requisitos, escopo, regras de negócio e diagrama de arquitetura proposto. |
 
-Todos os integrantes participam da revisão final, do ensaio, da apresentação e da arguição de 08/12. Os estados acima descrevem artefatos do projeto e a divisão informada; não constituem medição de horas ou auditoria de autoria individual. Matrículas e documentos acadêmicos com dados pessoais permanecem fora do repositório público.
+Todos os integrantes participam da revisão final, do ensaio, da apresentação e da arguição em 08/12.
 
 ## Limites e créditos
 
-O PDF médico de 2025.2 é uma referência histórica e não define os requisitos vigentes. A orientação de 2026 não exige RMI adicional nem cliente assinante AMQP independente. A aplicação segue o diagrama veterinário: TCP/gRPC/HTTP/AMQP/SMTP. Não há prontuário, estoque, cobrança real, recuperação de senha, TLS interno ou operação em múltiplas réplicas dos workers. Eventos têm entrega ao menos uma vez; uma interrupção entre envio e confirmação pode duplicar notificações. Admin e recepção publicam vagas em **Equipe e tutores**; não há edição/exclusão da vaga já publicada, apenas reserva e liberação pelo fluxo de consulta.
+O sistema não tem prontuário, estoque, cobrança real, recuperação de senha nem TLS entre os serviços.
+
+Os eventos são entregues *ao menos uma vez*: uma queda entre o envio e a confirmação pode duplicar uma notificação.
+
+Desativar um usuário só vale para o agendamento e os pagamentos quando o token dele expira (2 h).
+
+Uma vaga publicada não pode ser editada nem excluída. Ela só é reservada ou liberada pelo fluxo da consulta.
 
 Créditos preservados ao projeto original de [samuellopess03/distributed-medical-system](https://github.com/samuellopess03/distributed-medical-system) e seus colaboradores. Este fork está em [lucasmt01/distributed-veterinary-system](https://github.com/lucasmt01/distributed-veterinary-system). Nenhum documento acadêmico com dados pessoais deve ser adicionado ao Git.

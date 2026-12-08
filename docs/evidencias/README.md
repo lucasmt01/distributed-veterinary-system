@@ -16,4 +16,4 @@ Capturas Playwright com dados exclusivamente fictícios, geradas no ambiente iso
 | [10-historico-mobile.png](10-historico-mobile.png) | Cancelamento, estorno e histórico em mobile |
 | [11-dashboard-mobile.png](11-dashboard-mobile.png) | Dashboard mobile sem overflow |
 
-Esses dados de teste ficam fora da base separada de apresentação. Não apagar registros existentes para reproduzir as capturas; usar o procedimento isolado do README.
+As capturas foram feitas antes da migração para Kubernetes; a aparência da interface não mudou.
